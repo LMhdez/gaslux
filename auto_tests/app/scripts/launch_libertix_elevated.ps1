@@ -19,7 +19,7 @@ function Test-VisibleMainWindow {
     param([System.Diagnostics.Process]$Process)
 
     if ($Process.MainWindowHandle -eq [IntPtr]::Zero -or
-        $Process.MainWindowTitle -ne "Libertix") {
+        $Process.MainWindowTitle -ne "GASLUX") {
         return $false
     }
     $element = [Windows.Automation.AutomationElement]::FromHandle(
@@ -121,7 +121,7 @@ function Invoke-InteractiveWorker {
         $workerExecutable = [IO.Path]::GetFullPath(
             [string]$workerConfig.executable)
         if (-not (Test-Path -LiteralPath $workerExecutable -PathType Leaf)) {
-            throw ("Local Libertix.exe was not found: " + $workerExecutable)
+            throw ("Local GASLUX.exe was not found: " + $workerExecutable)
         }
 
         $launcherProcess = Start-Process `
@@ -151,7 +151,7 @@ function Invoke-InteractiveWorker {
                 -Filter "ParentProcessId=$($launcherProcess.Id)" `
                 -ErrorAction SilentlyContinue |
                 Where-Object {
-                    $_.Name -eq "Libertix.exe" -and
+                    $_.Name -eq "GASLUX.exe" -and
                     $_.SessionId -eq $launcherProcess.SessionId -and
                     -not [string]::IsNullOrWhiteSpace($_.ExecutablePath) -and
                     [IO.Path]::GetFullPath($_.ExecutablePath).StartsWith(
@@ -335,7 +335,7 @@ $workerScriptPath = Join-Path $automationRoot "launch-worker.ps1"
 Copy-Item -LiteralPath $PSCommandPath -Destination $workerScriptPath -Force
 
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    throw ("Local Libertix.exe was not found: " + $exe)
+    throw ("Local GASLUX.exe was not found: " + $exe)
 }
 
 $parsedFilepoolUri = $null
@@ -419,7 +419,7 @@ if (-not [string]::IsNullOrWhiteSpace($developmentStaticIpv4)) {
 
 # SSH starts elevated processes in a non-interactive session. A scheduled task
 # with /IT attaches the installer to the active desktop where VNC can drive it.
-Stop-Process -Name "Libertix" -Force -ErrorAction SilentlyContinue
+Stop-Process -Name "GASLUX" -Force -ErrorAction SilentlyContinue
 
 $null = Invoke-ScheduledTaskCommand -Arguments @("/Delete", "/TN", $taskName, "/F")
 

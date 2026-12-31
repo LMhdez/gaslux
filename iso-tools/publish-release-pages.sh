@@ -10,6 +10,7 @@ public_key=${6:-Scripts/config/Libertix.CatalogPublicKey.xml}
 
 [[ "$channel" = dev || "$channel" = main ]]
 [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+publication_path="$channel/v2"
 if [[ $# -ne 5 && ! -d "$remote" ]]; then
   echo "An isolated verification key is accepted only with a local Git remote" >&2
   exit 1
@@ -26,7 +27,10 @@ heads="$(git -C "$repository" ls-remote --heads "$remote" refs/heads/gh-pages)"
 if [[ -n "$heads" ]]; then
   git -C "$repository" fetch --depth=1 "$remote" refs/heads/gh-pages
   git -C "$repository" switch --detach FETCH_HEAD
-  existing="$repository/$channel/releases.json"
+  existing="$repository/$publication_path/releases.json"
+  if [[ ! -f "$existing" ]]; then
+    existing="$repository/$channel/releases.json"
+  fi
   if [[ -f "$existing" ]]; then
     previous="$(jq -er '.latest.commit | select(test("^[0-9a-f]{40}$"))' "$existing")"
     git merge-base --is-ancestor "$previous" "$source_commit" || {
@@ -36,14 +40,14 @@ if [[ -n "$heads" ]]; then
   fi
 fi
 
-install -d -m 0755 "$repository/$channel"
+install -d -m 0755 "$repository/$publication_path"
 for file in aria2-64.zip ext4-win-driver.exe grldr grldr.mbr; do
-  install -m 0644 "$repository-verified-support/$file" "$repository/$channel/$file"
+  install -m 0644 "$repository-verified-support/$file" "$repository/$publication_path/$file"
 done
 for file in catalog.json catalog.json.sig releases.json releases.json.sig; do
-  install -m 0644 "$metadata/$file" "$repository/$channel/$file"
+  install -m 0644 "$metadata/$file" "$repository/$publication_path/$file"
 done
-git -C "$repository" add -- "$channel"
+git -C "$repository" add -- "$publication_path"
 if ! git -C "$repository" diff --cached --quiet; then
   git -C "$repository" -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

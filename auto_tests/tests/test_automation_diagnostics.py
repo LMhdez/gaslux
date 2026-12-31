@@ -28,7 +28,7 @@ class FakeSftp:
             "/logs/unattended-123.json": b"test credential must not be downloaded",
             "/logs/windows-preferences.secret.json": b"test Wi-Fi secret",
             "/logs/password.txt": b"test password",
-            "/logs/Libertix.exe": b"binary is not a log",
+            "/logs/GASLUX.exe": b"binary is not a log",
         }
         self.opened = []
 

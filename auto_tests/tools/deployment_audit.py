@@ -453,7 +453,7 @@ def application_layout(findings: list[Finding]) -> Layout:
                 f"{referenced.name} no longer builds into the Libertix output"
             )
         files[layout_key(assembly_file(referenced))] = str(referenced.relative_to(REPO))
-    return Layout("application", "Libertix output folder, used while Libertix.exe runs", files)
+    return Layout("application", "Libertix output folder, used while GASLUX.exe runs", files)
 
 
 def uefi_payload_layout(application: Layout) -> Layout:

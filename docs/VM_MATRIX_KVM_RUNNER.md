@@ -1623,11 +1623,11 @@ installs and runs).
 
 ### AC2 — the real product runs inside the Windows guest (2026-12-26 UTC)
 
-The protected job no longer only copies `Libertix.exe` to the seed disk. The
+The protected job no longer only copies `GASLUX.exe` to the seed disk. The
 same guest collector that already emits the integrity markers starts the real
 compiled product in the baseline Windows boot:
 
-1. The collector locates `Libertix.exe` on the `GASLUXSEED` volume, hashes it
+1. The collector locates `GASLUX.exe` on the `GASLUXSEED` volume, hashes it
    (the seed image is a small MBR disk with one FAT16 LBA data partition and no
    active flag: Windows gives a drive letter only to a partition, not to a bare
    superfloppy, and an active partition can disturb the Windows boot manager)
@@ -1638,7 +1638,7 @@ compiled product in the baseline Windows boot:
    disk for the destructive consent; `PowerShell.Tests/LinuxMediaConsent.Tests.ps1`
    exercises both behaviours with mocks.
 2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
-   starts `Libertix.exe --unattended --unattended-config <path>`.
+   starts `GASLUX.exe --unattended --unattended-config <path>`.
 3. Every boot, before the host phase request, the collector publishes
    `GASLUX_BOOT_FORENSICS_V1` (base64 JSON): uptime and the recent Windows
    `System` events 41, 1001, 1074, 6008, 6005, 6006 and 6013 with their provider

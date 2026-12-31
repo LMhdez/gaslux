@@ -1,6 +1,6 @@
 # Release, signing and GitHub Pages workflow
 
-Libertix publishes two independent channels from one repository and one configuration file.
+GASLUX publishes two independent channels from one repository and one configuration file.
 
 | Branch | WPF version | Release tag | Pages directory | Retention |
 |---|---|---|---|---|
@@ -65,23 +65,52 @@ bash iso-tools/publish-release-pages.sh "$CHANNEL" "$COMMIT" "$STAGED" "$PAGES_W
 ```
 
 The script verifies both signatures with the embedded catalogue key, checks the
-channel and source revision and verifies all four support files. It refuses to replace
-a newer or unrelated channel. Configure GitHub Pages to deploy from the root of
-`gh-pages` if branch publication does not configure it automatically. Compare the
-eight served files with the staged bundle before running the independent protected
-lifecycle for the same source revision.
+channel and source revision, and verifies all four support files. It writes the eight
+files under `/<channel>/v2/`, refusing to replace a newer or unrelated release
+(including the legacy channel's release on first publication). Existing
+`/<channel>/` manifests, signatures and support files are untouched. Configure
+GitHub Pages to deploy from the root of `gh-pages` and compare all eight served
+v2 files with the staged bundle before running the protected lifecycle.
+
+Publish and verify v2 before distributing links to the new client. Older clients
+keep using the legacy signed endpoint and existing legacy release assets; do not
+replace those manifests with branded filenames or delete those assets during
+the transition. The new loader accepts either complete filename generation
+under the same signature, hash, and release-origin rules. Only HTTP 404 on the
+v2 catalogue document selects the same channel's legacy catalogue. A missing
+signature, bad signature, invalid contents, hash mismatch or other fetch failure
+does not trigger fallback. Relative support files are resolved from the selected
+catalogue directory. Neither channel changes
+its signed schema version or public key. Retiring v1 is a separate decision.
+When preparing an adjacent filepool, the Install Party population tools default to
+v2; use their explicit legacy option for a pre-transition client, or when its
+channel's v2 catalogue is not yet published. The
+compatibility page still requires the local and online signed catalogues to match
+byte-for-byte, even if both catalogues' artifact names are understood.
 
 ## Runtime behavior
 
-A stamped dev executable reads `https://lmhdez.github.io/gaslux/dev/catalog.json`, verifies
-its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
+A stamped v2 dev executable prefers `https://lmhdez.github.io/gaslux/dev/v2/catalog.json`,
+with the 404-only transition above. It verifies the selected signature and uses
+the same release tag for the signed archive and both mini-ISO URLs. It does not fetch
 `releases.json` and never blocks because a newer dev commit exists.
+The stable version check similarly falls back only on a 404 for the v2
+`releases.json` document; it verifies the signature from that same directory
+and still requires the running version to match the signed version.
+
+The public mini-ISO filenames and boot menu branding are separate from the internal
+ISO9660 volume ID. Both firmware builds retain `LIBERTIXISO`, the installation
+media identifier in `Scripts/config/Libertix.InstallationPolicy.json`. This is
+not the Windows staging volume label; live staging discovery uses that separate label.
+The mini-ISO GRUB theme displays the GASLUX title and shorter options for
+800×600; kernel flags, installed-system theme and upstream attribution remain
+unchanged.
 
 Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and `grldr.mbr`.
-Libertix verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
+GASLUX verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
 before using it. Support files are deliberately not attached to GitHub Releases.
 
-A stable executable first downloads and verifies `/main/releases.json` and its signature. It starts
+A v2 stable executable first downloads and verifies `/main/v2/releases.json` and its signature. It starts
 only when `latest.version` exactly matches its embedded version. Otherwise it shows a translated
 blocking message and offers to open the current GitHub Release. It then verifies the signed main
 distribution catalogue before trusting any URL or checksum.
@@ -96,9 +125,9 @@ uv run --project auto_tests --frozen python iso-tools/generate-release-metadata.
   --channel dev \
   --tag "$(git rev-parse --short=7 HEAD)" \
   --commit "$(git rev-parse HEAD)" \
-  --bios-iso libertix-installer-bios.iso \
-  --uefi-iso libertix-installer-uefi.iso \
-  --wpf-zip path/to/Libertix-<version-or-sha7>.zip \
+  --bios-iso gaslux-installer-bios.iso \
+  --uefi-iso gaslux-installer-uefi.iso \
+  --wpf-zip path/to/GASLUX-<version-or-sha7>-windows-x64.zip \
   --aria2-archive auto_tests/app/filepool/aria2-64.zip \
   --ext4-driver auto_tests/app/filepool/ext4-win-driver.exe \
   --grub4dos-loader auto_tests/app/filepool/grldr \

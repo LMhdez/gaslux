@@ -134,12 +134,12 @@ run_stage "iso-$MODE" \
     docker run "${docker_run_options[@]}" "$IMAGE_NAME" "$MODE"
 
 case "$MODE" in
-    bios) outputs=("$ROOT_DIR/libertix-installer-bios.iso") ;;
-    uefi) outputs=("$ROOT_DIR/libertix-installer-uefi.iso") ;;
+    bios) outputs=("$ROOT_DIR/gaslux-installer-bios.iso") ;;
+    uefi) outputs=("$ROOT_DIR/gaslux-installer-uefi.iso") ;;
     all)
         outputs=(
-            "$ROOT_DIR/libertix-installer-bios.iso"
-            "$ROOT_DIR/libertix-installer-uefi.iso"
+            "$ROOT_DIR/gaslux-installer-bios.iso"
+            "$ROOT_DIR/gaslux-installer-uefi.iso"
         )
         ;;
 esac

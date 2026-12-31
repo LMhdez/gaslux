@@ -8,7 +8,7 @@ Local FastAPI service for validating Libertix on Windows test VMs.
 - copy the local working tree, build the remote `dev` branch, or deploy the latest signed GitHub
   `dev` build to Samba;
 - compile `Libertix.sln` on the configured Windows build VM;
-- deploy `Libertix.exe` to the selected test VMs;
+- deploy `GASLUX.exe` to the selected test VMs;
 - run VNC and vision-model validation;
 - boot the installed Linux system, run independent SSH checks, then reboot to Windows and repeat;
 - verify a 100 MiB cross-OS file by SHA-256 and verify the Linux volume is read-only in Windows;
@@ -35,7 +35,7 @@ The service uses two runtime directories under the configured Samba root:
 The configured build VM requires Visual Studio Build Tools and MSBuild. The expected output is:
 
 ```text
-Libertix.exe
+GASLUX.exe
 ```
 
 ## Local setup and server
@@ -134,7 +134,11 @@ explicitly.
 `local` to copy and compile the current working tree, `remote` to clone and compile
 `REPOSITORY_URL` at `REPOSITORY_BRANCH`, or `published` to download the latest RSA-signed `dev`
 metadata from `PUBLISHED_DEV_METADATA_BASE_URL`, verify the advertised WPF archive hash and size,
-and deploy that archive without rebuilding it. In `published` mode Libertix is deliberately
+and deploy that archive without rebuilding it. Only a 404 on `/dev/v2/catalog.json`
+selects `/dev`; both signed documents and the release artifacts must agree with
+the selected generation and tag. The verified single executable is staged as
+`GASLUX.exe`, including when extracted from a legacy `Libertix-<tag>.zip`.
+In `published` mode the installer is deliberately
 launched without `--filepool-base-url`; its embedded `dev_<sha7>` version selects the published
 GitHub Pages `dev` channel.
 
@@ -332,8 +336,8 @@ Files served by the current workflows:
 ```text
 /filepool/catalog.json
 /filepool/catalog.json.sig
-/filepool/libertix-installer-bios.iso
-/filepool/libertix-installer-uefi.iso
+/filepool/gaslux-installer-bios.iso
+/filepool/gaslux-installer-uefi.iso
 /filepool/aria2-64.zip
 /filepool/ext4-win-driver.exe
 /filepool/grldr

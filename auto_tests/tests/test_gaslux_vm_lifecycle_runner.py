@@ -2410,7 +2410,7 @@ finally:
     def test_product_binding_verifies_sha_and_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            exe = root / "Libertix.exe"
+            exe = root / "GASLUX.exe"
             exe.write_bytes(b"compiled-product")
             exe_sha = hashlib.sha256(b"compiled-product").hexdigest()
             head = "a" * 40
@@ -2490,7 +2490,7 @@ finally:
         self.assertNotIn("github.event.pull_request.head.sha", lifecycle_section)
         self.assertIn("actions/download-artifact@v4", lifecycle_section)
         for needle in (
-            '--product-exe "$product_dir/Libertix.exe"',
+            '--product-exe "$product_dir/GASLUX.exe"',
             '--product-manifest "$product_dir/product-build.json"',
             '--product-sha256 "$product_sha"',
             "--ssh-run-keys",

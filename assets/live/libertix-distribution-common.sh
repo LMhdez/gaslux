@@ -30,15 +30,15 @@ detect_distribution_family() {
     local actual_id="$1" id_like="$2" token
     for token in $actual_id $id_like; do
         case "$token" in
-            debian|ubuntu|linuxmint|pop|zorin)
+            debian|ubuntu)
                 printf '%s\n' "debian"
                 return 0
                 ;;
-            fedora|nobara|rhel)
+            fedora|rhel)
                 printf '%s\n' "fedora"
                 return 0
                 ;;
-            arch|cachyos)
+            arch)
                 printf '%s\n' "arch"
                 return 0
                 ;;

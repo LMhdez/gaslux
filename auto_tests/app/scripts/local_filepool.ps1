@@ -34,7 +34,7 @@ foreach ($proof in @(
     "Local filepool selected: $directory",
     "LOCAL_FILEPOOL_ONLINE_VERIFIED=$directory",
     'Copying distribution ISO from the selected local filepool...',
-    'Copying Libertix UEFI ISO from the selected local filepool...',
+    'Copying GASLUX UEFI ISO from the selected local filepool...',
     'UEFI installation preparation completed successfully.'
 )) {
     if (-not $text.Contains($proof)) {

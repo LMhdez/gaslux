@@ -102,10 +102,11 @@ namespace Gaslux.SignedCatalogueProbe.Tests
         }
 
         [TestMethod]
-        public async Task SignedLocalCatalogueIsVerifiedThenRejectedForItsUnpublishedOrigin()
+        public async Task SignedLocalCatalogueIsRejectedForItsDevelopmentOnlyArchiveName()
         {
             // The fixture is genuinely signed but names Libertix-wpf.zip from the
-            // upstream project, so the production path must reject its origin.
+            // upstream project. The branded loader rejects that development-only
+            // placeholder before reaching published-origin validation.
             string directory = CopyFixtureToTemporaryFilepool(tamper: false);
             try
             {
@@ -113,9 +114,9 @@ namespace Gaslux.SignedCatalogueProbe.Tests
                     .ForBuild(ApplicationBuild.Parse("0.1"))
                     .WithLocalDirectory(directory, skipWebCatalogComparison: true);
 
-                InvalidDataException error = await Assert.ThrowsExceptionAsync<InvalidDataException>(
+                InvalidOperationException error = await Assert.ThrowsExceptionAsync<InvalidOperationException>(
                     () => DistributionCatalogLoader.LoadAsync(filepool));
-                StringAssert.Contains(error.Message, "same Gaslux release");
+                StringAssert.Contains(error.Message, "invalid WPF artifact metadata");
             }
             finally
             {

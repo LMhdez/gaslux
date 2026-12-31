@@ -24,7 +24,7 @@ def ensure_release(repo: str, tag: str, commit: str, channel: str, assets: list[
     for path in assets:
         with path.open("rb") as stream:
             expected[path.name] = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
-    if set(expected) != {"libertix-installer-bios.iso", "libertix-installer-uefi.iso", f"Libertix-{tag}.zip"}:
+    if set(expected) != {"gaslux-installer-bios.iso", "gaslux-installer-uefi.iso", f"GASLUX-{tag}-windows-x64.zip"}:
         raise ValueError("Incomplete or unexpected release assets")
 
     def lookup() -> dict | None:

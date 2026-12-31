@@ -18,7 +18,7 @@ the architecture diagram in `README.md`), plus the tooling that builds, tests, a
 | Path | What it is |
 |---|---|
 | `Libertix.csproj`, `App.xaml(.cs)`, `MainWindow.xaml(.cs)` | Main WPF project and application shell |
-| `Standalone/` | Packages `Libertix.csproj` plus `BootGuardian/` into the single distributable `Libertix.exe` built in CI and releases |
+| `Standalone/` | Packages `Libertix.csproj` plus `BootGuardian/` into the single distributable `GASLUX.exe` built in CI and releases |
 | `BootGuardian/` | A small Windows service, bundled as a project reference of the main app, that can repair boot state outside the installer's own process |
 | `Installation/` | The typed installation plan, size policy, validation, and persisted state machine — the core safety contract on the Windows side. Read `docs/ARCHITECTURE.md` before touching this. |
 | `Pages/` | WPF wizard pages. `ApplyChanges.Bios.cs` and `ApplyChanges.Uefi.cs` own the firmware-specific Windows-side preparation; other pages are the compatibility, distribution, sizing, sharing, and account steps |

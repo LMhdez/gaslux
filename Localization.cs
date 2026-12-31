@@ -239,7 +239,7 @@ namespace Libertix
                 !catalogue.Languages.ContainsKey("en"))
             {
                 throw new InvalidOperationException(
-                    "The Libertix translation catalogue is incomplete.");
+                    "The GASLUX translation catalogue is incomplete.");
             }
 
             foreach (string language in catalogue.SupportedLanguages)
@@ -254,7 +254,7 @@ namespace Libertix
                     values.Compatibility?.BootstrapMessages == null)
                 {
                     throw new InvalidOperationException(
-                        $"The Libertix translation catalogue is incomplete for '{language}'.");
+                        $"The GASLUX translation catalogue is incomplete for '{language}'.");
                 }
             }
             return catalogue;

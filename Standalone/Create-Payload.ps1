@@ -26,8 +26,8 @@ function Get-PayloadFileSha256 {
 
 $inputRoot = [IO.Path]::GetFullPath($InputDirectory).TrimEnd('\') + '\'
 $projectRootPath = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\') + '\'
-if (-not (Test-Path -LiteralPath (Join-Path $inputRoot "Libertix.exe") -PathType Leaf)) {
-    throw "The compiled Libertix runtime is missing from the payload input directory."
+if (-not (Test-Path -LiteralPath (Join-Path $inputRoot "GASLUX.exe") -PathType Leaf)) {
+    throw "The compiled GASLUX runtime is missing from the payload input directory."
 }
 if (-not (Test-Path -LiteralPath (Join-Path $inputRoot "Libertix.BootGuardian.exe") -PathType Leaf)) {
     throw "The compiled boot guardian is missing from the payload input directory."

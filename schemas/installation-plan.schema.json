@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ekimia.fr/libertix/schemas/installation-plan-v5.json",
-  "title": "Libertix Installation Plan",
+  "title": "GASLUX Installation Plan",
   "description": "Versioned contract shared by the Windows application, the live installer, the installed target and rollback tooling.",
   "type": "object",
   "additionalProperties": false,

@@ -88,7 +88,7 @@ def test_signed_filepool_preparation_verifies_before_upload(monkeypatch, tmp_pat
 
     def prepare():
         local_filepool.prepare_local_filepool(
-            validation, vm, PureWindowsPath(r"C:\test\Libertix.exe"), result
+            validation, vm, PureWindowsPath(r"C:\test\GASLUX.exe"), result
         )
 
     if failure:

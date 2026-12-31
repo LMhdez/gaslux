@@ -4,6 +4,10 @@ import base64
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import jsonschema
@@ -30,7 +34,7 @@ def test_release_retry_reuses_verified_assets_and_rejects_conflicts(
     publisher = load_script("publish_release_assets", "publish-release-assets.py")
     commit = "ab" * 20
     tag = commit[:7]
-    filenames = ("libertix-installer-bios.iso", "libertix-installer-uefi.iso", f"Libertix-{tag}.zip")
+    filenames = ("gaslux-installer-bios.iso", "gaslux-installer-uefi.iso", f"GASLUX-{tag}-windows-x64.zip")
     files = [tmp_path / name for name in filenames]
     for file in files:
         file.write_bytes(file.name.encode())
@@ -111,9 +115,9 @@ def test_release_config_matches_schema_and_packages_every_grub_icon() -> None:
 def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> None:
     module = load_script("generate_release_metadata", "generate-release-metadata.py")
     config = module.load_config(REPO_ROOT / "release-config.json")
-    bios = tmp_path / "libertix-installer-bios.iso"
-    uefi = tmp_path / "libertix-installer-uefi.iso"
-    wpf = tmp_path / "Libertix-a881918.zip"
+    bios = tmp_path / "gaslux-installer-bios.iso"
+    uefi = tmp_path / "gaslux-installer-uefi.iso"
+    wpf = tmp_path / "GASLUX-a881918-windows-x64.zip"
     aria2 = tmp_path / "aria2-64.zip"
     ext4 = tmp_path / "ext4-win-driver.exe"
     grldr = tmp_path / "grldr"
@@ -142,7 +146,7 @@ def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> N
         grub4dos_mbr=grldr_mbr,
         published_at="2026-08-10T00:00:00Z",
     )
-    main_wpf = tmp_path / f"Libertix-{main_version}.zip"
+    main_wpf = tmp_path / f"GASLUX-{main_version}-windows-x64.zip"
     main_wpf.write_bytes(wpf.read_bytes())
     main_catalog, main_releases = module.generate_metadata(
         config,
@@ -160,9 +164,9 @@ def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> N
     )
 
     assert dev_releases["latest"]["version"] == "dev_a881918"
-    assert dev_catalog["artifacts"]["wpf"]["fileName"] == "Libertix-a881918.zip"
-    assert main_catalog["artifacts"]["wpf"]["fileName"] == f"Libertix-{main_version}.zip"
-    assert dev_releases["latest"]["notes"] == ("Automated Libertix alpha build for commit a881918.")
+    assert dev_catalog["artifacts"]["wpf"]["fileName"] == "GASLUX-a881918-windows-x64.zip"
+    assert main_catalog["artifacts"]["wpf"]["fileName"] == f"GASLUX-{main_version}-windows-x64.zip"
+    assert dev_releases["latest"]["notes"] == ("Automated GASLUX alpha build for commit a881918.")
     assert main_releases["latest"]["version"] == main_version
     assert main_releases["latest"]["notes"] == config["mainRelease"]["notes"]
     assert "/a881918/" in dev_catalog["artifacts"]["miniIso"]["bios"]["url"]
@@ -540,9 +544,9 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     assert e2e_transport["verified"] is True
 
     # Changed bytes must fail even when the offline document supplies its own hash.
-    bad_log_text = f"Libertix UEFI ISO SHA256: {'9' * 64}\n"
+    bad_log_text = f"GASLUX UEFI ISO SHA256: {'9' * 64}\n"
     docs["windows_install_log"] = {
-        "name": "libertix-exe-bad.log",
+        "name": "gaslux-exe-bad.log",
         "sha256": _hl.sha256(bad_log_text.encode("utf-8")).hexdigest(),
         "text": bad_log_text,
     }
@@ -575,9 +579,9 @@ def test_end_to_end_release_pipeline_with_disposable_key(tmp_path: Path) -> None
     )
     assert len(staged) == 4
 
-    bios = tmp_path / "libertix-installer-bios.iso"
-    uefi = tmp_path / "libertix-installer-uefi.iso"
-    wpf = tmp_path / "Libertix-a881918.zip"
+    bios = tmp_path / "gaslux-installer-bios.iso"
+    uefi = tmp_path / "gaslux-installer-uefi.iso"
+    wpf = tmp_path / "GASLUX-a881918-windows-x64.zip"
     bios.write_bytes(b"bios-e2e")
     uefi.write_bytes(b"uefi-e2e")
     wpf.write_bytes(b"wpf-e2e")
@@ -653,3 +657,126 @@ def test_tampered_catalog_payload_fails_signature_verification() -> None:
         pass
     else:
         raise AssertionError("tampered catalog payload passed signature verification")
+
+def test_publish_release_pages_writes_v2_without_touching_legacy(tmp_path: Path) -> None:
+    prep = load_script("prepare_support_v2", "prepare-support-artifacts.py")
+    gen = load_script("generate_meta_v2", "generate-release-metadata.py")
+    signer = load_script("sign_meta_v2", "sign-release-metadata.py")
+
+    work = tmp_path / "work"
+    work.mkdir()
+    repo = work / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.invalid"], check=True)
+    (repo / "history.txt").write_text("parent\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "history.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "parent"], check=True)
+    parent_commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    (repo / "history.txt").write_text("source\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "source"], check=True)
+    source_commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+    remote = work / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    seed = work / "seed"
+    seed.mkdir()
+    subprocess.run(["git", "init", "-q", str(seed)], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "test@example.invalid"], check=True)
+    legacy = seed / "dev"
+    legacy.mkdir()
+    legacy_releases = json.dumps({"schemaVersion": 1, "channel": "dev", "latest": {"commit": parent_commit}}).encode()
+    legacy_files = {
+        "releases.json": legacy_releases,
+        "catalog.json": b'{"legacy":true}\n',
+        "aria2-64.zip": b"legacy-support",
+    }
+    for name, content in legacy_files.items():
+        (legacy / name).write_bytes(content)
+    subprocess.run(["git", "-C", str(seed), "add", "dev"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-q", "-m", "legacy"], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-q", str(remote), "HEAD:refs/heads/gh-pages"], check=True)
+
+    support_dir = tmp_path / "support"
+    staged = prep.stage_support_artifacts(
+        REPO_ROOT / "Scripts/config/Libertix.Artifacts.json",
+        REPO_ROOT / "auto_tests/app/filepool",
+        support_dir,
+    )
+    assert len(staged) == 4
+    bios = tmp_path / "gaslux-installer-bios.iso"
+    uefi = tmp_path / "gaslux-installer-uefi.iso"
+    wpf = tmp_path / f"GASLUX-{source_commit[:7]}-windows-x64.zip"
+    bios.write_bytes(b"bios-v2")
+    uefi.write_bytes(b"uefi-v2")
+    wpf.write_bytes(b"wpf-v2")
+    config = gen.load_config(REPO_ROOT / "release-config.json")
+    catalog, releases = gen.generate_metadata(
+        config,
+        channel="dev",
+        tag=source_commit[:7],
+        commit=source_commit,
+        bios_iso=bios,
+        uefi_iso=uefi,
+        wpf_zip=wpf,
+        aria2_archive=support_dir / "aria2-64.zip",
+        ext4_driver=support_dir / "ext4-win-driver.exe",
+        grub4dos_loader=support_dir / "grldr",
+        grub4dos_mbr=support_dir / "grldr.mbr",
+        published_at="2026-12-28T11:00:00Z",
+    )
+    metadata = tmp_path / "meta"
+    gen.write_json(metadata / "catalog.json", catalog)
+    gen.write_json(metadata / "releases.json", releases)
+    for name in ("aria2-64.zip", "ext4-win-driver.exe", "grldr", "grldr.mbr"):
+        shutil.copyfile(support_dir / name, metadata / name)
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nums = private_key.public_key().public_numbers()
+    pub_xml = (
+        "<RSAKeyValue><Modulus>"
+        + base64.b64encode(nums.n.to_bytes((nums.n.bit_length() + 7) // 8, "big")).decode("ascii")
+        + "</Modulus><Exponent>"
+        + base64.b64encode(nums.e.to_bytes((nums.e.bit_length() + 7) // 8, "big")).decode("ascii")
+        + "</Exponent></RSAKeyValue>"
+    )
+    private_path = tmp_path / "lab-private.pem"
+    public_path = tmp_path / "lab-public.xml"
+    private_path.write_bytes(
+        private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    public_path.write_text(pub_xml, encoding="utf-8")
+    signer.sign_files(private_path, public_path, [metadata / "catalog.json", metadata / "releases.json"])
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    env.update({
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+        "HOME": str(tmp_path),
+    })
+    (repo / "iso-tools").symlink_to(REPO_ROOT / "iso-tools")
+    (repo / "Scripts").symlink_to(REPO_ROOT / "Scripts")
+    command = [
+        "bash", "iso-tools/publish-release-pages.sh", "dev", source_commit,
+        str(metadata), str(repo), str(remote), str(public_path),
+    ]
+    subprocess.run(command, cwd=repo, env=env, check=True)
+    for name, content in legacy_files.items():
+        assert subprocess.check_output(
+            ["git", "--git-dir", str(remote), "show", f"refs/heads/gh-pages:dev/{name}"]
+        ) == content
+    for name in ("catalog.json", "releases.json", "aria2-64.zip", "ext4-win-driver.exe", "grldr", "grldr.mbr"):
+        assert subprocess.check_output(
+            ["git", "--git-dir", str(remote), "show", f"refs/heads/gh-pages:dev/v2/{name}"]
+        ) == (metadata / name).read_bytes()
+    first_sha = subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/gh-pages"], text=True).strip()
+    subprocess.run(command, cwd=repo, env=env, check=True)
+    second_sha = subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/gh-pages"], text=True).strip()
+    assert second_sha == first_sha

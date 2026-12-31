@@ -1149,9 +1149,16 @@ function Start-FallbackUi {
         [ValidateSet("BootNext", "PreferredPath")][string]$Mode = "BootNext"
     )
 
-    $exe = Join-Path $State.PayloadRoot "Libertix.exe"
+    $exe = Join-Path $State.PayloadRoot "GASLUX.exe"
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-        throw "Cached Libertix.exe is missing."
+        # Recovery payloads created by earlier Libertix builds keep the old executable name.
+        $legacyExe = Join-Path $State.PayloadRoot "Libertix.exe"
+        if (Test-Path -LiteralPath $legacyExe -PathType Leaf) {
+            $exe = $legacyExe
+        }
+    }
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+        throw "Cached GASLUX.exe is missing."
     }
     $State.Phase = if ($Mode -eq "PreferredPath") {
         "PreferredPathPrompted"

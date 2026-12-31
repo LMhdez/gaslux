@@ -80,7 +80,8 @@ namespace Libertix.Installation
         private static readonly Regex CommitPattern = new Regex(
             "^[0-9a-f]{40}$",
             RegexOptions.CultureInvariant);
-        private static readonly HttpClient SharedHttpClient = new HttpClient
+        private static readonly HttpClient SharedHttpClient = new HttpClient(
+            new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
@@ -100,12 +101,12 @@ namespace Libertix.Installation
             {
                 using (var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 {
-                    byte[] metadata = await DownloadAsync(
-                        filepool.ReleasesUrl,
+                    var (metadata, source) = await DistributionCatalogLoader.DownloadMetadataAsync(
+                        SharedHttpClient, filepool, "releases.json",
                         MaximumMetadataBytes,
                         cancellation.Token);
                     byte[] signatureBytes = await DownloadAsync(
-                        filepool.ReleasesSignatureUrl,
+                        source.ReleasesSignatureUrl,
                         MaximumSignatureBytes,
                         cancellation.Token);
                     DistributionCatalogTrust.VerifyWithApplicationKey(

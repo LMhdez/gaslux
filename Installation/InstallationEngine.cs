@@ -72,7 +72,8 @@ namespace Libertix.Installation
         {
             _installationState = installationState ??
                 throw new ArgumentNullException(nameof(installationState));
-            Filepool = filepool ?? throw new ArgumentNullException(nameof(filepool));
+            Filepool = _installationState.SelectedDistro?.ArtifactFilepool ??
+                filepool ?? throw new ArgumentNullException(nameof(filepool));
             RuntimeOptions = runtimeOptions ?? throw new ArgumentNullException(nameof(runtimeOptions));
             _view = view ?? throw new ArgumentNullException(nameof(view));
             _eventContext = SynchronizationContext.Current;
@@ -198,7 +199,7 @@ namespace Libertix.Installation
 
                 if (firmware == FirmwareType.Uefi)
                 {
-                    Log("UEFI firmware detected. Using Libertix UEFI workflow.");
+                    Log("UEFI firmware detected. Using GASLUX UEFI workflow.");
                     await ExecuteUefiInstallationAsync();
                 }
                 else if (firmware == FirmwareType.Bios)
