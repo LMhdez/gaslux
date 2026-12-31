@@ -530,7 +530,6 @@ case "$INSTALL_BACKEND" in
         # shellcheck source=/dev/null
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Installing Nobara via recovered native backend..."
-        mark "120-nobara-native-install"
         if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ]; then
             GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_bios_mbr_target_and_bootloader_or_die || \
                 die "Nobara BIOS/MBR native installation failed"
