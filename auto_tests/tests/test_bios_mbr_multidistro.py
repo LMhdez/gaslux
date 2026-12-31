@@ -438,11 +438,12 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, msg=f"args={args} stderr={res.stderr}")
 
-        def is_armed(state_path: Path, recovery_run_id: str = plan_id) -> bool:
+        def is_armed(state_path: Path, recovery_run_id: str = plan_id, intent_dir: Path | None = None) -> bool:
+            intent_env = f"MBR_GAP_BACKUP_DIR='{intent_dir}'; " if intent_dir is not None else ""
             res = subprocess.run(
                 [
                     "bash", "-c",
-                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"set -Eeuo pipefail; source '{rb}'; {intent_env}"
                     f"INSTALLATION_STATE_PATH='{state_path}'; RECOVERY_RUN_ID='{recovery_run_id}'; "
                     "gaslux_persisted_bootloader_write_armed",
                 ],
@@ -452,11 +453,14 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "installation-state.json"
-            self.assertFalse(is_armed(state))
+            intent_dir = Path(tmp) / "mbr-backup"
+            intent_dir.mkdir()
+            # 1. Failure before backup / missing state -> NOT armed.
+            self.assertFalse(is_armed(state, intent_dir=intent_dir))
 
             # Walk the REAL canonical state machine (libertix-installation-state.py).
             run_state("init", str(state), plan_id)
-            self.assertFalse(is_armed(state))
+            self.assertFalse(is_armed(state, intent_dir=intent_dir))
 
             pre_boot_steps = (
                 "windows.preflight-verified",
@@ -475,22 +479,38 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             for step in pre_boot_steps:
                 run_state("start", str(state), step)
                 run_state("complete", str(state), step)
-            # Still running between steps (bootloader not started yet).
-            self.assertFalse(is_armed(state))
-
-            # Start bootloader install -> armed.
-            run_state("start", str(state), "target.bootloader-installed")
-            self.assertTrue(is_armed(state))
-            # Wrong planId MUST be rejected.
-            self.assertFalse(is_armed(state, "deadbeefdeadbeefdeadbeefdeadbeef"))
-
-            # Fail clears activeStep to null -> MUST remain armed!
-            run_state("fail", str(state), "BOOT_FAIL", "target", "simulated grub failure")
-            self.assertTrue(is_armed(state))
-
-            # begin-rollback sets status=rollback-running, phase=rollback, activeStep=null -> MUST remain armed!
+            # 2. Failure after backup / target.system-configured but BEFORE write intent -> NOT armed!
+            self.assertFalse(is_armed(state, intent_dir=intent_dir))
+            run_state("fail", str(state), "PRE_BOOT_FAIL", "target", "failed before grub-install")
+            self.assertFalse(is_armed(state, intent_dir=intent_dir))
             run_state("begin-rollback", str(state))
-            self.assertTrue(is_armed(state))
+            self.assertFalse(is_armed(state, intent_dir=intent_dir))
+
+            # 3. Interrupted write: persist explicit transaction-bound write intent.
+            persist = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_persist_bootloader_write_intent '{intent_dir}' '{plan_id}'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(persist.returncode, 0, msg=persist.stderr)
+            # 4. Wrong planId MUST be rejected.
+            self.assertFalse(is_armed(state, "deadbeefdeadbeefdeadbeefdeadbeef", intent_dir=intent_dir))
+            # Matching intent survives fail()/begin-rollback()/reboot -> ARMED!
+            self.assertTrue(is_armed(state, intent_dir=intent_dir))
+
+            # 5. Canonical active/completed step also arms without marker file.
+            state2 = Path(tmp) / "state2.json"
+            run_state("init", str(state2), plan_id)
+            for step in pre_boot_steps:
+                run_state("start", str(state2), step)
+                run_state("complete", str(state2), step)
+            run_state("start", str(state2), "target.bootloader-installed")
+            self.assertTrue(is_armed(state2))
+            run_state("complete", str(state2), "target.bootloader-installed")
+            self.assertTrue(is_armed(state2))
 
             # Atomic publish: incomplete gap_source_dir MUST leave NO mbr-backup dir behind.
             lc = LIVE_DIR / "libertix-live-context.sh"

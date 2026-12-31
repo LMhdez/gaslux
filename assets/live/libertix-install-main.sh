@@ -527,6 +527,10 @@ if [ "$INSTALL_BACKEND" != "nobara-calamares" ]; then
     if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
         echo "Preparing a durable MBR backup before installing GRUB..."
         prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
+        if [ -n "${MBR_GAP_BACKUP_DIR:-}" ]; then
+            gaslux_persist_bootloader_write_intent "$MBR_GAP_BACKUP_DIR" "${RECOVERY_RUN_ID:-}" || \
+                die "bootloader write intent could not be persisted before GRUB write"
+        fi
         BOOTLOADER_WRITE_STARTED=true
         chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
     else

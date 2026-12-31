@@ -326,13 +326,46 @@ gaslux_restore_mbr_and_gap() {
     fi
 }
 
+gaslux_persist_bootloader_write_intent() {
+    # Persist explicit transaction-bound write intent strictly AFTER verified
+    # durable backup and IMMEDIATELY BEFORE the first bootloader mutation.
+    local intent_dir="$1"
+    local run_id="${2:-${RECOVERY_RUN_ID:-}}"
+    local intent_file="$intent_dir/bootloader-write-intent"
+    local tmp_file
+
+    [ -d "$intent_dir" ] && [ ! -L "$intent_dir" ] || return 1
+    [ -n "$run_id" ] || return 1
+    [ ! -L "$intent_file" ] || return 1
+    tmp_file="$(mktemp "$intent_dir/.bootloader-write-intent.XXXXXX")" || return 1
+    if ! printf '%s\n' "$run_id" > "$tmp_file"; then
+        rm -f -- "$tmp_file"
+        return 1
+    fi
+    chmod 0600 "$tmp_file" || { rm -f -- "$tmp_file"; return 1; }
+    sync "$tmp_file" 2>/dev/null || sync || { rm -f -- "$tmp_file"; return 1; }
+    mv -f "$tmp_file" "$intent_file" || { rm -f -- "$tmp_file"; return 1; }
+    sync || return 1
+}
+
 gaslux_persisted_bootloader_write_armed() {
-    # Derive recovery authorization from the CANONICAL installation-state.json
-    # schema (planId, status, phase, activeStep, completedSteps, compensatedSteps).
-    # Note: fail() and begin_rollback() clear activeStep to null, so we MUST also
-    # treat target.system-configured completed under failed/rollback-running as armed.
+    # Derive recovery authorization from explicit transaction-bound evidence:
+    #   1) durable bootloader-write-intent marker matching RECOVERY_RUN_ID, OR
+    #   2) canonical installation-state.json with target.bootloader-installed in
+    #      activeStep, completedSteps, or compensatedSteps (never inferred from
+    #      unrelated earlier steps like target.system-configured).
     local state_path="${INSTALLATION_STATE_PATH:-}"
     local expected_plan_id="${RECOVERY_RUN_ID:-}"
+    local intent_dir="${MBR_GAP_BACKUP_DIR:-}"
+
+    if [ -n "$intent_dir" ] && [ -f "$intent_dir/bootloader-write-intent" ] && [ ! -L "$intent_dir/bootloader-write-intent" ]; then
+        local recorded_id
+        recorded_id="$(head -n1 "$intent_dir/bootloader-write-intent" 2>/dev/null || true)"
+        if [ -n "$expected_plan_id" ] && [ "$recorded_id" = "$expected_plan_id" ]; then
+            return 0
+        fi
+    fi
+
     [ -n "$state_path" ] && [ -f "$state_path" ] && [ ! -L "$state_path" ] || return 1
     python3 - "$state_path" "$expected_plan_id" <<'PY'
 import json, sys
@@ -346,7 +379,6 @@ if not isinstance(data, dict) or data.get("schemaVersion") != 1:
 expected_plan_id = sys.argv[2]
 if expected_plan_id and data.get("planId") != expected_plan_id:
     raise SystemExit(1)
-status = data.get("status")
 active = data.get("activeStep")
 completed = data.get("completedSteps")
 compensated = data.get("compensatedSteps")
@@ -354,8 +386,6 @@ if not isinstance(completed, list) or not isinstance(compensated, list):
     raise SystemExit(1)
 target = "target.bootloader-installed"
 if active == target or target in completed or target in compensated:
-    raise SystemExit(0)
-if status in {"failed", "rollback-running"} and "target.system-configured" in completed:
     raise SystemExit(0)
 raise SystemExit(1)
 PY
