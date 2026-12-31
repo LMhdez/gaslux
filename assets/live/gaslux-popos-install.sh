@@ -226,3 +226,86 @@ EOF
         "$POPOS_BOOT_LOADER" > "$POPOS_EFI_OWNER_MARKER"
     sync
 }
+
+rollback_popos_bios_mbr_or_die() {
+    local expected_run_id="${1:-${RECOVERY_RUN_ID:-}}"
+    local windows_boot_part_num="${2:-}"
+    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
+
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$POPOS_LIB_DIR/gaslux-bios-mbr-common.sh"
+    gaslux_bios_uninstall_grub_mbr_or_die \
+        "$WINDOWS_DISK" "$backup_dir" "$expected_run_id" "$windows_boot_part_num"
+}
+
+install_popos_bios_mbr_target_and_bootloader_or_die() {
+    local squashfs_path manifest_remove root_uuid root_num
+    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
+
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$POPOS_LIB_DIR/gaslux-bios-mbr-common.sh"
+
+    verify_popos_lab_authorization_or_die
+    [ -r /etc/os-release ] || die "Missing /etc/os-release; Pop!_OS live host required"
+    grep -qxE 'ID="?pop"?' /etc/os-release || \
+        die "Current host is not Pop!_OS (ID!=pop); refusing generic Debian fallback"
+    gaslux_bios_verify_host_not_uefi_or_die
+    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ] || \
+        die "Pop!_OS BIOS/MBR path requires LIBERTIX_FIRMWARE_MODE=bios"
+    [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
+        die "Pop!_OS BIOS/MBR requires Secure Boot disabled"
+
+    PYTHONPATH="$POPOS_LIB_DIR" python3 - <<'PY' || die "Pop!_OS BIOS/MBR bootloader policy rejected"
+from gaslux_popos_distinst_adapter import select_popos_bootloader
+layout = select_popos_bootloader("bios", "mbr", False)
+assert layout["bootloader"] == "grub"
+assert layout["esp_required"] is False
+assert layout["kernel_boot_tool"] == "update-grub"
+PY
+
+    command -v distinst >/dev/null 2>&1 || \
+        die "Native /usr/bin/distinst binary missing on Pop!_OS live host"
+    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}"
+
+    mapfile -t squash_list < <(find /cdrom /run/live/medium -maxdepth 3 -type f -name 'filesystem.squashfs' 2>/dev/null | sort -u)
+    [ "${#squash_list[@]}" -eq 1 ] || die "Expected exactly one filesystem.squashfs (found ${#squash_list[@]})"
+    squashfs_path="${squash_list[0]}"
+    manifest_remove="$(dirname "$squashfs_path")/filesystem.manifest-remove"
+    [ -f "$manifest_remove" ] || die "Missing filesystem.manifest-remove alongside squashfs"
+
+    # Run native distinst in BIOS/MBR mode WITHOUT any UEFI ESP mount requirement.
+    root_num="$(partition_number "$NEW_PART")"
+    gaslux_bios_backup_mbr_or_die "$WINDOWS_DISK" "$backup_dir" "$RECOVERY_RUN_ID"
+    run_logged distinst \
+        --squashfs "$squashfs_path" \
+        --remove "$manifest_remove" \
+        --hostname "$COMPUTER_NAME" \
+        --keyboard us \
+        --lang "${SYSTEM_LANG:-en_US.UTF-8}" \
+        --block "$WINDOWS_DISK" \
+        --use "$WINDOWS_DISK:$root_num:ext4:mount=/" \
+        --no-efi-vars
+
+    udevadm settle || true
+    root_uuid="$(blkid -p -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$root_uuid" ] || die "Missing post-distinst root UUID on $NEW_PART"
+
+    mkdir -p /mnt/target
+    mountpoint -q /mnt/target || run_logged mount "$NEW_PART" /mnt/target
+    gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
+
+    if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
+        run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
+    fi
+    printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
+    printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
+    chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
+
+    # Ensure GRUB BIOS (i386-pc) is present on target and install to MBR.
+    gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    run_logged chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    run_logged chroot /mnt/target update-grub
+    gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
+    sync
+}
+

@@ -264,3 +264,88 @@ EOF
         "$Q4OS_BOOT_LOADER" > "$Q4OS_EFI_OWNER_MARKER"
     sync
 }
+
+rollback_q4os_bios_mbr_or_die() {
+    local expected_run_id="${1:-${RECOVERY_RUN_ID:-}}"
+    local windows_boot_part_num="${2:-}"
+    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
+
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$Q4OS_LIB_DIR/gaslux-bios-mbr-common.sh"
+    gaslux_bios_uninstall_grub_mbr_or_die \
+        "$WINDOWS_DISK" "$backup_dir" "$expected_run_id" "$windows_boot_part_num"
+}
+
+install_q4os_bios_mbr_target_and_bootloader_or_die() {
+    local squashfs_path root_uuid
+    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
+
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$Q4OS_LIB_DIR/gaslux-bios-mbr-common.sh"
+
+    verify_q4os_lab_authorization_or_die
+    [ -r /etc/os-release ] || die "Missing /etc/os-release; Q4OS live host required"
+    grep -qxE 'ID="?debian"?' /etc/os-release || \
+        die "Q4OS 6.11 live host must report ID=debian"
+    grep -qxE 'VERSION_ID="?13"?' /etc/os-release || \
+        die "Q4OS 6.11 live host must report VERSION_ID=13"
+    [ -r /etc/q4os_version ] || die "Missing /etc/q4os_version marker on live host"
+    gaslux_bios_verify_host_not_uefi_or_die
+    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ] || \
+        die "Q4OS BIOS/MBR path requires LIBERTIX_FIRMWARE_MODE=bios"
+    [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
+        die "Q4OS BIOS/MBR requires Secure Boot disabled"
+
+    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}"
+
+    root_uuid="$(blkid -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$root_uuid" ] || die "Missing Q4OS root UUID"
+
+    ROOT_UUID="$root_uuid" PYTHONPATH="$Q4OS_LIB_DIR" python3 - <<'PY' || die "Q4OS BIOS/MBR provisioning plan rejected"
+import os
+from gaslux_backend_provisioning import plan_target_provisioning
+plan = plan_target_provisioning(
+    distribution_id="q4os",
+    firmware_layout="bios/mbr",
+    os_release_id="debian",
+    secure_boot_enabled=False,
+    ram_mib=2048,
+    disk_gib=20,
+    root_uuid=os.environ.get("ROOT_UUID", "00000000-0000-4000-8000-000000000001"),
+    esp_uuid="none",
+)
+assert plan["bootloader"] == "grub"
+assert plan["requiresEspMount"] is False
+PY
+
+    mapfile -t squash_list < <(find /cdrom /run/live/medium -maxdepth 4 -type f -name 'filesystem.squashfs' 2>/dev/null | sort -u)
+    [ "${#squash_list[@]}" -eq 1 ] || die "Expected exactly one Q4OS filesystem.squashfs (found ${#squash_list[@]})"
+    squashfs_path="${squash_list[0]}"
+
+    mkdir -p /mnt/target
+    mountpoint -q /mnt/target || run_logged mount "$NEW_PART" /mnt/target
+    run_logged unsquashfs -f -d /mnt/target "$squashfs_path"
+
+    gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
+    printf '%s\n' "$COMPUTER_NAME" > /mnt/target/etc/hostname
+    if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
+        run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
+    fi
+    printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
+    printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
+    chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
+
+    # Run Debian-native initramfs + GRUB BIOS (i386-pc) with MBR backup.
+    run_logged chroot /mnt/target update-initramfs -u
+    if [ ! -f /mnt/target/usr/lib/grub/i386-pc/modinfo.sh ]; then
+        run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get install -y --no-install-recommends grub-pc-bin || \
+            die "Failed to install grub-pc-bin into Q4OS BIOS target"
+    fi
+    gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    gaslux_bios_backup_mbr_or_die "$WINDOWS_DISK" "$backup_dir" "$RECOVERY_RUN_ID"
+    run_logged chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    run_logged chroot /mnt/target update-grub
+    gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
+    sync
+}
+
