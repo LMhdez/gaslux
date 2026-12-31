@@ -313,6 +313,13 @@ install_q4os_bios_mbr_target_and_bootloader_or_die() {
     free_slots="$((4 - primary_count))"
     [ "$free_slots" -ge 1 ] && [ "$free_slots" -le 4 ] || \
         die "Q4OS BIOS/MBR requires 1..4 free primary MBR slots (found $free_slots)"
+    local uses_ext="false"
+    if parted -sm "$WINDOWS_DISK" print 2>/dev/null | awk -F: 'NR > 2 && ($1 ~ /^[0-9]+$/ && $1 + 0 > 4) { found=1 } END { exit found ? 0 : 1 }'; then
+        uses_ext="true"
+    fi
+    if sfdisk -d "$WINDOWS_DISK" 2>/dev/null | grep -qiE 'type=([5f]|05|0f)\b'; then
+        uses_ext="true"
+    fi
 
     # Validate Q4OS native Calamares adapter target plan with measured host values.
     PYTHONPATH="$Q4OS_LIB_DIR" \
@@ -322,6 +329,7 @@ install_q4os_bios_mbr_target_and_bootloader_or_die() {
     ROOT_START="$start_bytes" \
     ROOT_SIZE="$size_bytes" \
     FREE_SLOTS="$free_slots" \
+    USES_EXT="$uses_ext" \
     python3 - <<'PY' || die "Q4OS BIOS/MBR Calamares adapter target plan rejected"
 import os
 from gaslux_q4os_calamares_adapter import validate_calamares_target_plan
@@ -335,6 +343,7 @@ validate_calamares_target_plan({
     "interactivePartitioning": False,
     "formatWindowsEsp": False,
     "grubInstallForce": False,
+    "usesExtendedLogicalChain": os.environ["USES_EXT"] == "true",
     "firmware": "bios",
     "partitionStyle": "mbr",
     "logicalSectorSize": 512,
@@ -365,7 +374,11 @@ PY
     mountpoint -q /mnt/target || run_logged mount "$NEW_PART" /mnt/target
     gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
     run_logged unsquashfs -f -d /mnt/target "$squashfs_path"
+    complete_installation_state_step "live.distribution-extracted" || \
+        die "Failed to complete live.distribution-extracted for Q4OS BIOS/MBR"
 
+    start_installation_state_step "target.system-configured" || \
+        die "Failed to start target.system-configured for Q4OS BIOS/MBR"
     gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
     printf '%s\n' "$COMPUTER_NAME" > /mnt/target/etc/hostname
     printf '127.0.0.1 localhost\n127.0.1.1 %s\n' "$COMPUTER_NAME" > /mnt/target/etc/hosts
@@ -389,13 +402,13 @@ GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=
 EOF
         chroot /mnt/target systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
     fi
+    complete_installation_state_step "target.system-configured" || \
+        die "Failed to complete target.system-configured for Q4OS BIOS/MBR"
 
     # Verify GRUB i386-pc modules and persist durable write intent strictly before grub-install.
     gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
     with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
         die "Durable bootloader write intent could not be persisted before Q4OS GRUB write"
-    declare -F start_installation_state_step >/dev/null 2>&1 || \
-        die "Mandatory durable transaction helper start_installation_state_step is unavailable"
     start_installation_state_step "target.bootloader-installed" || \
         die "Failed to persist armed target.bootloader-installed rollback state before Q4OS GRUB write"
     BOOTLOADER_WRITE_STARTED=true
@@ -405,5 +418,7 @@ EOF
     run_logged chroot /mnt/target update-grub
     gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
     sync
+    complete_installation_state_step "target.bootloader-installed" || \
+        die "Failed to complete target.bootloader-installed for Q4OS BIOS/MBR"
 }
 

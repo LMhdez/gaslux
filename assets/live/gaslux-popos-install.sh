@@ -282,6 +282,14 @@ PY
         die "Durable bootloader write intent could not be persisted before Pop!_OS distinst write"
     declare -F start_installation_state_step >/dev/null 2>&1 || \
         die "Mandatory durable transaction helper start_installation_state_step is unavailable"
+    declare -F complete_installation_state_step >/dev/null 2>&1 || \
+        die "Mandatory durable transaction helper complete_installation_state_step is unavailable"
+    complete_installation_state_step "live.distribution-extracted" || \
+        die "Failed to complete live.distribution-extracted before Pop!_OS distinst"
+    start_installation_state_step "target.system-configured" || \
+        die "Failed to start target.system-configured before Pop!_OS distinst"
+    complete_installation_state_step "target.system-configured" || \
+        die "Failed to complete target.system-configured before Pop!_OS distinst"
     start_installation_state_step "target.bootloader-installed" || \
         die "Failed to persist armed target.bootloader-installed rollback state before distinst"
     BOOTLOADER_WRITE_STARTED=true
@@ -321,5 +329,7 @@ PY
     run_logged chroot /mnt/target update-grub
     gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
     sync
+    complete_installation_state_step "target.bootloader-installed" || \
+        die "Failed to complete target.bootloader-installed for Pop!_OS BIOS/MBR"
 }
 
