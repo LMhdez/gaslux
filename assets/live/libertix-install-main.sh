@@ -287,7 +287,9 @@ echo "Plan: Id=$INSTALLATION_PLAN_ID Lang=$SYSTEM_LANG Keyboard=$KEYBOARD_LAYOUT
 # evidence, but never sufficient by itself because toram/loop devices can hide
 # the parent disk and removable media may contain similar labels.
 mark "020-detect-disk"
-TARGET_DISK=$(resolve_target_disk_from_manifest || true)
+if [ -z "${TARGET_DISK:-}" ]; then
+    TARGET_DISK=$(resolve_target_disk_from_manifest || true)
+fi
 LIVE_PART=""
 
 if [ -z "$TARGET_DISK" ]; then

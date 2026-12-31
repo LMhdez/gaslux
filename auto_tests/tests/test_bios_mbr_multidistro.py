@@ -720,6 +720,58 @@ class PopOsExecutionPathTests(unittest.TestCase):
                 with self.assertRaises(popos_lc.LifecycleError):
                     popos_lc._require_post_install_root_uuid(bad)
 
+    def test_verify_mbr_layout_preservation(self) -> None:
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from gaslux_bios_mbr_lab_common import verify_mbr_layout_preservation
+
+        before = (
+            "label: dos\n"
+            "label-id: 0x89b10a7e\n"
+            "device: /tmp/a.raw\n"
+            "unit: sectors\n"
+            "sector-size: 512\n\n"
+            "/tmp/a.raw1 : start=        2048, size=     2097152, type=7, bootable\n"
+            "/tmp/a.raw2 : start=     2099200, size=      131072, type=7\n"
+            "/tmp/a.raw3 : start=     2230272, size=    56489984, type=83\n"
+        )
+        # Exact match always passes with 0 shrink.
+        self.assertEqual(
+            verify_mbr_layout_preservation(before, before.replace("/tmp/a.raw", "/tmp/b.raw")),
+            (True, 0),
+        )
+        # 1-sector shrink on owned partition 3 fails by default, passes when explicitly authorized.
+        one_sector = before.replace("56489984", "56489983")
+        self.assertEqual(verify_mbr_layout_preservation(before, one_sector), (False, 0))
+        self.assertEqual(
+            verify_mbr_layout_preservation(
+                before, one_sector, owned_target_part_num=3, owned_target_max_shrink_sectors=1
+            ),
+            (True, 1),
+        )
+        # Rejected mutations even when p3 shrink is authorized:
+        rejected = {
+            "2-sector-shrink-p3": before.replace("56489984", "56489982"),
+            "growth-p3": before.replace("56489984", "56489985"),
+            "start-change-p3": before.replace("2230272", "2230273"),
+            "type-change-p3": before.replace("type=83", "type=7"),
+            "bootable-change-p3": before.replace("type=83", "type=83, bootable"),
+            "unowned-p1-shrink": before.replace("2097152", "2097151"),
+            "unowned-p1-bootflag": before.replace("type=7, bootable", "type=7"),
+            "unowned-p2-shrink": before.replace("131072", "131071"),
+            "header-label-id": before.replace("0x89b10a7e", "0x12345678"),
+            "removed-part": "\n".join(before.splitlines()[:-1]),
+        }
+        for name, after in rejected.items():
+            with self.subTest(case=name):
+                self.assertEqual(
+                    verify_mbr_layout_preservation(
+                        before, after, owned_target_part_num=3, owned_target_max_shrink_sectors=1
+                    ),
+                    (False, 0),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

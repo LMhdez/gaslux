@@ -699,8 +699,26 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 "test -f /boot/grub/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            c2.clear_buf()
+            # Native Pop!_OS/Ubuntu update through the installed system's own apt.
+            c2.sendline(
+                "sudo bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && "
+                "pkg_name=$(apt-get -s upgrade | awk \"/^Inst /{print \\$2; exit}\"); "
+                "pkg_before=\"\"; pkg_after=\"\"; "
+                "if [ -n \"$pkg_name\" ]; then "
+                "pkg_before=$(dpkg-query -W -f=\"\\${Version}\" \"$pkg_name\"); "
+                "apt-get -y -o Dpkg::Options::=\"--force-confold\" install --only-upgrade \"$pkg_name\" && "
+                "pkg_after=$(dpkg-query -W -f=\"\\${Version}\" \"$pkg_name\"); fi; "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
+                "test \"$(dpkg --audit | wc -l)\" -eq 0 && test -f /boot/grub/grub.cfg && "
+                "test -n \"$pkg_before\" && [ \"$pkg_before\" != \"$pkg_after\" ] && "
+                "echo GASLUX_RECEIPT_UPDATE_RC=0 || echo GASLUX_RECEIPT_UPDATE_RC=1'"
+            )
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=1200)
             time.sleep(1)
-            c2.sendline("sudo poweroff")
+            c2.sendline("sudo sync && sudo poweroff")
             c2.wait_exit(timeout_s=120)
         finally:
             c2.close()
@@ -716,7 +734,61 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "kernel": first_boot.get("KERNEL"),
             "bootId": first_boot["BOOT_ID"],
         }
-        results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(work, disk_info)
+        upd = _parse_receipt(p2_log.read_text(errors="replace"), "UPDATE")
+        results["phases"]["update"] = {
+            "status": "PASS",
+            "pkgName": upd.get("PKG_NAME"),
+            "pkgBefore": upd.get("PKG_BEFORE"),
+            "pkgAfter": upd.get("PKG_AFTER"),
+        }
+
+        # Phase 3: post-update ISO-free SeaBIOS reboot (new boot_id, same root UUID)
+        p3_log = evidence_dir / "phase3-bios-post-update-reboot.serial.log"
+        c3 = SerialConsole(p2_cmd, p3_log)
+        try:
+            c3.read_until([b"login:"], timeout_s=240 if kvm_ok else 480)
+            c3.sendline(TEST_USER)
+            c3.read_until([b"Password:"], timeout_s=30)
+            c3.sendline(TEST_PASSWORD_PLAIN)
+            c3.read_until([b"$ ", b"# "], timeout_s=30)
+            c3.clear_buf()
+            c3.sendline(
+                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=bios || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=uefi; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "test -f /boot/grub/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
+            )
+            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
+            time.sleep(1)
+            c3.sendline("sudo poweroff")
+            c3.wait_exit(timeout_s=120)
+        finally:
+            c3.close()
+        post_reboot = _validate_bios_boot_receipt(
+            p3_log.read_text(errors="replace"),
+            phase="POST_UPDATE_REBOOT",
+            expected_root_uuid=post_install_root_uuid,
+            previous_boot_id=first_boot["BOOT_ID"],
+        )
+        results["phases"]["postUpdateReboot"] = {
+            "status": "PASS",
+            "firmware": post_reboot["FW"],
+            "osId": post_reboot["OS_ID"],
+            "kernel": post_reboot.get("KERNEL"),
+            "bootId": post_reboot["BOOT_ID"],
+        }
+        # distinst's libparted rounds the owned target partition (p3) down by 1 sector
+        # (512B). Unowned partitions (p1 Windows, p2 WinRE) and MBR headers remain exact.
+        results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(
+            work,
+            disk_info,
+            owned_target_part_num=3,
+            owned_target_max_shrink_sectors=1,
+        )
         results["status"] = "PASS"
     except Exception as exc:
         results["status"] = "FAIL"

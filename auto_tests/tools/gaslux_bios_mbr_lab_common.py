@@ -217,13 +217,96 @@ def _normalize_sfdisk_layout(text: str) -> str:
     return "\n".join(lines)
 
 
-def verify_host_windows_bios_baseline(work: Path, disk_info: dict) -> dict[str, bool]:
+def _parse_sfdisk_entries(text: str) -> tuple[list[str], list[dict[str, str]]]:
+    """Parse normalized sfdisk -d output into (header_lines, partition_dicts)."""
+    headers: list[str] = []
+    parts: list[dict[str, str]] = []
+    for raw in _normalize_sfdisk_layout(text).splitlines():
+        if not raw.strip():
+            continue
+        if raw.startswith("PART : "):
+            body = raw[len("PART : "):]
+            entry: dict[str, str] = {"bootable": "false"}
+            for token in (t.strip() for t in body.split(",")):
+                if token == "bootable":
+                    entry["bootable"] = "true"
+                elif "=" in token:
+                    k, v = token.split("=", 1)
+                    entry[k.strip()] = v.strip()
+            parts.append(entry)
+        else:
+            headers.append(raw.strip())
+    return headers, parts
+
+
+def verify_mbr_layout_preservation(
+    before_text: str,
+    after_text: str,
+    *,
+    owned_target_part_num: int | None = None,
+    owned_target_max_shrink_sectors: int = 0,
+) -> tuple[bool, int]:
+    """Verify MBR headers and every unowned partition are strictly identical.
+
+    Returns (ok, owned_target_shrink_sectors). By default (owned_target_part_num=None),
+    requires exact normalized identity across all partitions.
+    """
+    if _normalize_sfdisk_layout(after_text) == _normalize_sfdisk_layout(before_text):
+        return True, 0
+    if owned_target_part_num is None or owned_target_max_shrink_sectors <= 0:
+        return False, 0
+
+    b_hdr, b_parts = _parse_sfdisk_entries(before_text)
+    a_hdr, a_parts = _parse_sfdisk_entries(after_text)
+    if b_hdr != a_hdr or len(b_parts) != len(a_parts):
+        return False, 0
+
+    owned_idx = owned_target_part_num - 1
+    if owned_idx < 0 or owned_idx >= len(b_parts):
+        return False, 0
+
+    shrink = 0
+    for idx, (bp, ap) in enumerate(zip(b_parts, a_parts)):
+        if idx != owned_idx:
+            if bp != ap:
+                return False, 0
+            continue
+        # Owned partition may only shrink by <= owned_target_max_shrink_sectors;
+        # start, type, and bootable flag must remain strictly identical.
+        for key in ("start", "type", "bootable"):
+            if bp.get(key) != ap.get(key):
+                return False, 0
+        try:
+            b_sz = int(bp["size"])
+            a_sz = int(ap["size"])
+        except (KeyError, ValueError):
+            return False, 0
+        delta = b_sz - a_sz
+        if delta < 0 or delta > owned_target_max_shrink_sectors:
+            return False, 0
+        shrink = delta
+    return True, shrink
+
+
+def verify_host_windows_bios_baseline(
+    work: Path,
+    disk_info: dict,
+    *,
+    owned_target_part_num: int | None = None,
+    owned_target_max_shrink_sectors: int = 0,
+) -> dict[str, bool | int]:
     raw_check = work / "verify-bios.raw"
     _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(raw_check)])
     try:
         mbr_sig_after = read_mbr_sig(raw_check)
         mbr_layout_after = _run(["sfdisk", "-d", str(raw_check)], capture=True).stdout
         layout_identical = _normalize_sfdisk_layout(mbr_layout_after) == _normalize_sfdisk_layout(disk_info["mbr_layout_before"])
+        layout_preserved, owned_shrink_sectors = verify_mbr_layout_preservation(
+            disk_info["mbr_layout_before"],
+            mbr_layout_after,
+            owned_target_part_num=owned_target_part_num,
+            owned_target_max_shrink_sectors=owned_target_max_shrink_sectors,
+        )
         loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_check)], capture=True).stdout.strip()
         try:
             _run(["sudo", "udevadm", "settle"])
@@ -248,18 +331,24 @@ def verify_host_windows_bios_baseline(work: Path, disk_info: dict) -> dict[str, 
     finally:
         raw_check.unlink(missing_ok=True)
 
-    checks = {
+    checks: dict[str, bool | int] = {
         "mbrSignatureUnchanged": mbr_sig_after == disk_info["mbr_sig_hex"],
-        "mbrLayoutIdentical": layout_identical,
+        "mbrLayoutPreserved": layout_preserved,
+        "mbrLayoutExact": layout_identical,
+        "mbrOwnedTargetShrinkSectors": owned_shrink_sectors,
         "bootmgrUnchanged": bm_sha == disk_info["win_bootmgr_sha"],
         "bcdUnchanged": bcd_sha == disk_info["win_bcd_sha"],
         "systemHiveUnchanged": sys_sha == disk_info["win_system_sha"],
         "canaryUnchanged": can_sha == disk_info["win_canary_sha"],
         "winreUnchanged": winre_sha == disk_info["winre_sha"],
     }
-    if not all(checks.values()):
+    required_ok = all(
+        v for k, v in checks.items()
+        if k not in ("mbrLayoutExact", "mbrOwnedTargetShrinkSectors")
+    )
+    if not required_ok:
         detail = ""
-        if not layout_identical:
+        if not layout_preserved:
             detail = (
                 f"\n--- mbrLayoutBefore ---\n{_normalize_sfdisk_layout(disk_info['mbr_layout_before'])}"
                 f"\n--- mbrLayoutAfter ---\n{_normalize_sfdisk_layout(mbr_layout_after)}"
