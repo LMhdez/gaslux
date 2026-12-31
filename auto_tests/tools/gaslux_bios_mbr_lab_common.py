@@ -57,15 +57,17 @@ def read_mbr_sig(raw_disk: Path) -> str:
 
 
 def _read_part_extents_bytes(image_path: Path) -> dict[str, tuple[int, int]]:
+    import re
     out = _run(["sfdisk", "-d", str(image_path)], capture=True).stdout
     extents: dict[str, tuple[int, int]] = {}
     for line in out.splitlines():
         if ":" not in line or "start=" not in line or "size=" not in line:
             continue
         dev = line.split(":", 1)[0].strip()
-        num = "".join(ch for ch in dev.rsplit("/", 1)[-1] if ch.isdigit())
-        if not num:
+        m = re.search(r"(\d+)$", dev)
+        if not m:
             continue
+        num = m.group(1)
         start_s = int(line.split("start=", 1)[1].split(",", 1)[0].strip())
         size_s = int(line.split("size=", 1)[1].split(",", 1)[0].strip())
         extents[num] = (start_s * 512, size_s * 512)
