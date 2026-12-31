@@ -320,6 +320,72 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             self.assertEqual(restored[444:446], current_reserved)
             self.assertEqual(restored[446:], current_parttable)
 
+    def test_full_mbr_and_gap_backup_restore_and_adversarial_refusals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            disk = Path(tmp) / "disk-gap.img"
+            backup_dir = Path(tmp) / "gap-backup"
+            sector_size = 512
+            first_start = 64
+
+            orig_boot = b"B" * 440
+            nt_sig = b"\x12\x34\x56\x78"
+            nt_sig_hex = nt_sig.hex()
+            orig_res = b"\xaa\xbb"
+            orig_pt = b"P" * 64 + b"\x55\xaa"
+            orig_gap = bytes((i % 251) for i in range((first_start - 1) * sector_size))
+            part1_data = b"W" * (4 * sector_size)
+            disk.write_bytes(orig_boot + nt_sig + orig_res + orig_pt + orig_gap + part1_data)
+
+            rb = LIVE_DIR / "libertix-rollback-common.sh"
+            res = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_backup_mbr_and_gap '{disk}' '{backup_dir}' '{nt_sig_hex}' '{first_start}' '{sector_size}'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+            # Mutate bootstrap code, post-MBR gap, reserved/table bytes, and partition 1.
+            cur_res = b"\xcc\xdd"
+            cur_pt = b"Q" * 64 + b"\x55\xaa"
+            cur_gap = b"\xff" * ((first_start - 1) * sector_size)
+            cur_part1 = b"Z" * (4 * sector_size)
+            disk.write_bytes(b"G" * 440 + nt_sig + cur_res + cur_pt + cur_gap + cur_part1)
+
+            # Restore MBR bootstrap + post-MBR gap via real production function.
+            res = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            after = disk.read_bytes()
+            self.assertEqual(after[:440], orig_boot)
+            self.assertEqual(after[440:444], nt_sig)
+            self.assertEqual(after[444:446], cur_res)
+            self.assertEqual(after[446:512], cur_pt)
+            self.assertEqual(after[512:first_start * sector_size], orig_gap)
+            self.assertEqual(after[first_start * sector_size:], cur_part1)
+
+            # Tampered gap backup SHA-256 MUST fail closed.
+            gap_bin = backup_dir / "mbr-and-gap-before-grub.bin"
+            gap_bin.write_bytes(b"\x00" * (first_start * sector_size))
+            bad = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("SHA-256", bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

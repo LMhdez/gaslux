@@ -59,14 +59,33 @@ jobs:
             > "$GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR/input.txt"
           {
             echo "=== El Torito BIOS/UEFI Report ==="
-            if command -v xorriso >/dev/null 2>&1; then
-              xorriso -indev "$iso" -report_el_torito plain 2>&1 || true
+            if ! command -v xorriso >/dev/null 2>&1; then
+              echo "PROBE_STATUS=INSPECTION_FAILED reason=xorriso_missing"
+              exit 1
+            fi
+            xorriso_out="$(xorriso -indev "$iso" -report_el_torito plain 2>&1)"
+            xorriso_rc=$?
+            printf '%s\n' "$xorriso_out"
+            echo "xorriso_rc=$xorriso_rc"
+            if [ "$xorriso_rc" -ne 0 ]; then
+              echo "PROBE_STATUS=INSPECTION_FAILED reason=xorriso_error"
+            elif printf '%s\n' "$xorriso_out" | grep -qiE 'BIOS|0x00|i386-pc|x86pc'; then
+              echo "PROBE_STATUS=BIOS_BOOT_SUPPORTED"
             else
-              echo "xorriso unavailable"
+              echo "PROBE_STATUS=BIOS_BOOT_UNSUPPORTED"
             fi
             echo "=== isolinux / syslinux / grub2-pc inspection ==="
-            if command -v isoinfo >/dev/null 2>&1; then
-              isoinfo -f -R -i "$iso" 2>/dev/null | grep -iE 'isolinux|syslinux|pxeboot|grub.*i386|el-torito|efiboot' | head -n 60 || true
+            if ! command -v isoinfo >/dev/null 2>&1; then
+              echo "ISOINFO_STATUS=INSPECTION_FAILED reason=isoinfo_missing"
+            else
+              isoinfo_out="$(isoinfo -f -R -i "$iso" 2>&1)"
+              isoinfo_rc=$?
+              echo "isoinfo_rc=$isoinfo_rc"
+              if [ "$isoinfo_rc" -ne 0 ]; then
+                echo "ISOINFO_STATUS=INSPECTION_FAILED"
+              else
+                printf '%s\n' "$isoinfo_out" | grep -iE 'isolinux|syslinux|pxeboot|grub.*i386|el-torito|efiboot' | head -n 60 || echo "NO_BIOS_BOOT_FILES_FOUND"
+              fi
             fi
           } > "$GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR/nobara-bios-mbr-probe.txt"
           bash auto_tests/tools/gaslux_candidate_live_boot.sh nobara "$iso" "$NOBARA_SHA256"

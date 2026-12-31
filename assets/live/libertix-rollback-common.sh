@@ -144,6 +144,123 @@ gaslux_restore_mbr_bootcode_440() {
     fi
 }
 
+gaslux_backup_mbr_and_gap() {
+    # Ownership-bound backup of sector 0 (512B MBR) AND the post-MBR GRUB embedding
+    # gap (sectors 1 .. first_start_sector-1). Never reads or overlaps partition 1.
+    local target_disk="$1"
+    local backup_dir="$2"
+    local expected_sig="$3"
+    local first_start_sector="$4"
+    local sector_size="$5"
+    local gap_sectors gap_bytes gap_bin gap_sha meta_file actual_sig
+
+    [ -n "$target_disk" ] && [ -e "$target_disk" ] && [ ! -L "$target_disk" ] || {
+        echo "ROLLBACK: gap backup target disk missing or symlink: ${target_disk:-<empty>}" >&2
+        return 1
+    }
+    [ -n "$backup_dir" ] && [ ! -L "$backup_dir" ] || {
+        echo "ROLLBACK: gap backup directory missing or symlink: ${backup_dir:-<empty>}" >&2
+        return 1
+    }
+    case "$sector_size" in
+        512|4096) ;;
+        *) echo "ROLLBACK: unsupported logical sector size for gap backup: $sector_size" >&2; return 1 ;;
+    esac
+    [[ "$first_start_sector" =~ ^[0-9]+$ ]] && [ "$first_start_sector" -gt 1 ] || {
+        echo "ROLLBACK: invalid first_start_sector for gap backup: ${first_start_sector:-<empty>}" >&2
+        return 1
+    }
+    # Cap post-MBR gap backup to 16 MiB to avoid runaway reads on unusual layouts.
+    gap_sectors=$((first_start_sector - 1))
+    gap_bytes=$((gap_sectors * sector_size))
+    if [ "$gap_bytes" -le 0 ] || [ "$gap_bytes" -gt $((16 * 1024 * 1024)) ]; then
+        echo "ROLLBACK: post-MBR gap byte size out of safe bounds: $gap_bytes" >&2
+        return 1
+    fi
+
+    actual_sig="$(dd if="$target_disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
+    [ -n "$expected_sig" ] && [ "$actual_sig" = "$expected_sig" ] || {
+        echo "ROLLBACK: gap backup disk signature mismatch (expected=$expected_sig actual=${actual_sig:-unknown})" >&2
+        return 1
+    }
+
+    mkdir -p "$backup_dir" || return 1
+    gap_bin="$backup_dir/mbr-and-gap-before-grub.bin"
+    gap_sha="$backup_dir/mbr-and-gap-before-grub.sha256"
+    meta_file="$backup_dir/mbr-and-gap-before-grub.meta"
+    [ ! -L "$gap_bin" ] && [ ! -L "$gap_sha" ] && [ ! -L "$meta_file" ] || {
+        echo "ROLLBACK: refusing gap backup overwrite of symlink" >&2
+        return 1
+    }
+
+    dd if="$target_disk" of="$gap_bin" bs="$sector_size" count="$first_start_sector" iflag=fullblock conv=fsync status=none || return 1
+    [ "$(stat -c '%s' "$gap_bin" 2>/dev/null || echo 0)" -eq $((first_start_sector * sector_size)) ] || {
+        echo "ROLLBACK: gap backup size verification failed" >&2
+        return 1
+    }
+    (cd "$backup_dir" && sha256sum mbr-and-gap-before-grub.bin > mbr-and-gap-before-grub.sha256) || return 1
+    printf 'sig=%s\nfirst_start_sector=%s\nsector_size=%s\ntotal_bytes=%s\n' \
+        "$actual_sig" "$first_start_sector" "$sector_size" "$((first_start_sector * sector_size))" > "$meta_file" || return 1
+    chmod 0600 "$gap_bin" "$gap_sha" "$meta_file" || return 1
+    sync
+}
+
+gaslux_restore_mbr_and_gap() {
+    # Restores ONLY:
+    #   1) offsets 0..439 (440-byte MBR bootstrap code)
+    #   2) sectors 1..first_start_sector-1 (post-MBR embedding gap)
+    # Strictly preserves offsets 440..511 (NT disk signature, reserved bytes,
+    # 64-byte partition table, and 0x55AA boot signature).
+    local target_disk="$1"
+    local backup_dir="$2"
+    local gap_bin="$backup_dir/mbr-and-gap-before-grub.bin"
+    local gap_sha="$backup_dir/mbr-and-gap-before-grub.sha256"
+    local meta_file="$backup_dir/mbr-and-gap-before-grub.meta"
+    local meta_sig meta_start meta_ss meta_bytes gap_sectors
+
+    [ -n "$target_disk" ] && [ -e "$target_disk" ] && [ ! -L "$target_disk" ] || return 1
+    [ -d "$backup_dir" ] && [ ! -L "$backup_dir" ] || return 1
+    [ -f "$gap_bin" ] && [ ! -L "$gap_bin" ] || return 1
+    [ -f "$gap_sha" ] && [ ! -L "$gap_sha" ] || return 1
+    [ -f "$meta_file" ] && [ ! -L "$meta_file" ] || return 1
+
+    (cd "$backup_dir" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || {
+        echo "ROLLBACK: refusing gap restore: SHA-256 verification failed" >&2
+        return 1
+    }
+
+    meta_sig="$(awk -F= '$1=="sig"{print $2}' "$meta_file")"
+    meta_start="$(awk -F= '$1=="first_start_sector"{print $2}' "$meta_file")"
+    meta_ss="$(awk -F= '$1=="sector_size"{print $2}' "$meta_file")"
+    meta_bytes="$(awk -F= '$1=="total_bytes"{print $2}' "$meta_file")"
+
+    [[ "$meta_start" =~ ^[0-9]+$ ]] && [ "$meta_start" -gt 1 ] || return 1
+    case "$meta_ss" in 512|4096) ;; *) return 1 ;; esac
+    [ "$meta_bytes" = "$((meta_start * meta_ss))" ] || return 1
+    [ "$(stat -c '%s' "$gap_bin" 2>/dev/null || echo 0)" -eq "$meta_bytes" ] || return 1
+
+    # Restore sector 0 bootstrap (offsets 0..439) via single authoritative function.
+    local sector0_tmp sector0_sha
+    sector0_tmp="$(mktemp)" || return 1
+    trap 'rm -f -- "$sector0_tmp"' RETURN
+    dd if="$gap_bin" of="$sector0_tmp" bs=512 count=1 iflag=fullblock status=none || return 1
+    sector0_sha="$(sha256sum -- "$sector0_tmp" | awk '{print $1}')" || return 1
+    gaslux_restore_mbr_bootcode_440 "$target_disk" "$sector0_tmp" "$sector0_sha" || return 1
+
+    # Verify disk signature matches meta_sig before restoring post-MBR gap.
+    local current_sig
+    current_sig="$(dd if="$target_disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
+    [ -n "$meta_sig" ] && [ "$current_sig" = "$meta_sig" ] || {
+        echo "ROLLBACK: refusing gap restore: metadata disk signature mismatch" >&2
+        return 1
+    }
+
+    # Restore sectors 1 .. meta_start-1 (skipping sector 0 completely so 440..511 stay intact).
+    gap_sectors=$((meta_start - 1))
+    dd if="$gap_bin" of="$target_disk" bs="$meta_ss" skip=1 seek=1 count="$gap_sectors" conv=notrunc,fsync status=none || return 1
+    sync
+}
+
 restore_pre_grub_mbr_best_effort() {
     [ "$BOOTLOADER_WRITE_STARTED" = true ] || return 0
     [ "$LIBERTIX_FIRMWARE_MODE" = bios ] || return 0

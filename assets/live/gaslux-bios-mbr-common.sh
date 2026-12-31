@@ -41,19 +41,20 @@ gaslux_bios_verify_mbr_disk_or_die() {
     [ -n "$disk" ] && [ -b "$disk" ] || \
         _gaslux_bios_die "BIOS/MBR target disk is missing or not a block device: ${disk:-<empty>}"
 
-    # When the shared authoritative storage contract is loaded, require full
-    # manifest identity verification (unique table ID, size, sector size, offsets,
-    # and NTFS/boot partitions) — never rely on device path or MBR signature alone.
-    if declare -F resolve_target_disk_from_manifest >/dev/null 2>&1 \
-        && [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ]; then
-        resolved_disk="$(resolve_target_disk_from_manifest || true)"
-        [ -n "$resolved_disk" ] && [ "$(readlink -f "$resolved_disk")" = "$(readlink -f "$disk")" ] || \
-            _gaslux_bios_die "Authoritative manifest target disk mismatch for $disk (resolved=${resolved_disk:-none})"
-    elif declare -F disk_matches_manifest >/dev/null 2>&1 \
-        && [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ]; then
-        disk_matches_manifest "$disk" || \
-            _gaslux_bios_die "Authoritative disk_matches_manifest check failed for $disk"
-    fi
+    # Mandatory authoritative manifest identity verification (unique table ID, size,
+    # sector size, partition offsets, NTFS/boot partitions) — never rely on device
+    # path or MBR signature alone, and never fall back silently when missing.
+    declare -F resolve_target_disk_from_manifest >/dev/null 2>&1 || \
+        _gaslux_bios_die "Mandatory authoritative helper resolve_target_disk_from_manifest is unavailable"
+    declare -F disk_matches_manifest >/dev/null 2>&1 || \
+        _gaslux_bios_die "Mandatory authoritative helper disk_matches_manifest is unavailable"
+    [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ] || \
+        _gaslux_bios_die "Mandatory TARGET_DISK_PARTITION_TABLE_ID is missing"
+    resolved_disk="$(resolve_target_disk_from_manifest || true)"
+    [ -n "$resolved_disk" ] && [ "$(readlink -f "$resolved_disk")" = "$(readlink -f "$disk")" ] || \
+        _gaslux_bios_die "Authoritative manifest target disk mismatch for $disk (resolved=${resolved_disk:-none})"
+    disk_matches_manifest "$disk" || \
+        _gaslux_bios_die "Authoritative disk_matches_manifest check failed for $disk"
 
     [ -n "$expected_sig" ] || \
         _gaslux_bios_die "BIOS/MBR target verification requires an immutable expected MBR disk signature"
