@@ -811,7 +811,7 @@ def _create_seed_and_live_boot_media(
         "    [ -d \"$cert_root/etc\" ] || cert_root=\"\"\n"
         "    if [ -n \"$cert_root\" ]; then\n"
         "      if rpm --root \"$cert_root\" -q nobara-eac >/dev/null 2>&1; then\n"
-        '        rpm --root "$cert_root" -ql nobara-eac | grep -Ei \'\\.(der|cer|crt|pem)$\' | while IFS= read -r rel; do\n',
+        '        rpm --root "$cert_root" -ql nobara-eac | grep -Ei \'\\.(der|cer|crt|pem)$\' | while IFS= read -r rel; do\n'
         "          [ -f \"$cert_root$rel\" ] && cp -f \"$cert_root$rel\" \"/mnt/ca-export/certs/$(basename \"$rel\")\" || true\n"
         "        done\n"
         "      fi\n"
