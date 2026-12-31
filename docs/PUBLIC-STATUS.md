@@ -11,16 +11,17 @@ Status date: **31 December 2026 (UTC)**.
 | Item | Published status |
 | --- | --- |
 | Stable Gaslux release | None |
-| Latest published prerelease | **30 December 2026 alpha, tag `d6bc1a8`** |
-| Published asset names | `Libertix-d6bc1a8.zip`, `libertix-installer-bios.iso`, `libertix-installer-uefi.iso` |
-| Published development catalogue | [signed `/dev/releases.json`](https://lmhdez.github.io/gaslux/dev/releases.json) and its legacy-signed catalogue |
+| Latest published prerelease | **31 December 2026 GASLUX Alpha, tag `a9d3e9c`** |
+| Published asset names | `GASLUX-a9d3e9c-windows-x64.zip`, `gaslux-installer-bios.iso`, `gaslux-installer-uefi.iso` |
+| Published development catalogue | [signed `/dev/v2/releases.json`](https://lmhdez.github.io/gaslux/dev/v2/releases.json) and [`/dev/v2/catalog.json`](https://lmhdez.github.io/gaslux/dev/v2/catalog.json); legacy-signed [`/dev/releases.json`](https://lmhdez.github.io/gaslux/dev/releases.json) and catalogue are preserved byte-for-byte |
+| Previous published prerelease | **30 December 2026 alpha, tag `d6bc1a8`** with `Libertix-d6bc1a8.zip`, `libertix-installer-bios.iso` and `libertix-installer-uefi.iso`; assets remain available |
 | Proposed GASLUX 0.5 metadata | `release-config.json` in `main` proposes `GASLUX 0.5`; **no 0.5 release is published** |
 
-The published alpha uses the inherited Libertix artifact names. The proposed
-GASLUX candidate names are `GASLUX.exe`,
-`GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and
-`gaslux-installer-uefi.iso`. They become downloadable only after an authorized
-release publication from the release workflow.
+The published `a9d3e9c` alpha uses the GASLUX artifact names `GASLUX.exe`,
+`GASLUX-a9d3e9c-windows-x64.zip`, `gaslux-installer-bios.iso` and
+`gaslux-installer-uefi.iso`. It is a development prerelease, not a production
+certification. The earlier `d6bc1a8` alpha used the inherited Libertix artifact
+names and remains downloadable.
 
 The legacy signed manifests and historical Libertix-named assets stay in place
 during the catalogue transition. New clients read `/v2/` first and fall back to
@@ -29,14 +30,23 @@ HTTP 404. Invalid signatures, hashes or other failures never trigger fallback.
 The legacy support files `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and
 `grldr.mbr` remain available from the same channel.
 
+### Direct downloads for GASLUX Alpha `a9d3e9c`
+
+| Artifact | Direct link |
+| --- | --- |
+| Windows application ZIP (`GASLUX.exe` inside) | [`GASLUX-a9d3e9c-windows-x64.zip`](https://github.com/LMhdez/gaslux/releases/download/a9d3e9c/GASLUX-a9d3e9c-windows-x64.zip) |
+| BIOS/MBR installer image | [`gaslux-installer-bios.iso`](https://github.com/LMhdez/gaslux/releases/download/a9d3e9c/gaslux-installer-bios.iso) |
+| UEFI/GPT installer image | [`gaslux-installer-uefi.iso`](https://github.com/LMhdez/gaslux/releases/download/a9d3e9c/gaslux-installer-uefi.iso) |
+| Release page | [https://github.com/LMhdez/gaslux/releases/tag/a9d3e9c](https://github.com/LMhdez/gaslux/releases/tag/a9d3e9c) |
+
 ### Downloading safely
 
 1. Use the [GitHub Releases page](https://github.com/LMhdez/gaslux/releases) or
    the signed development metadata above. Do not treat a README mention or a
    workflow name as a download link.
-2. Expect the published alpha to use the Libertix names and embedded Libertix
-   identifiers. A GASLUX-named executable is a candidate until an authorized
-   release publishes it.
+2. Expect the `a9d3e9c` alpha to use the GASLUX names, while some internal
+   compatibility identifiers keep inherited Libertix names. The earlier
+   `d6bc1a8` alpha keeps the Libertix artifact names.
 3. Verify the downloaded file against the signed metadata before use. Reusing
    local ISO files still requires the signed catalogue; the installer verifies
    the catalogue signature and expected hashes first.
@@ -46,8 +56,8 @@ The legacy support files `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and
 
 ```mermaid
 flowchart LR
-    P["Published today: alpha d6bc1a8<br/>Libertix names, legacy signed catalogue"] --> L["Mint 22.3 / Zorin 18.1 inherited path"]
-    C["Candidate in main<br/>GASLUX 0.5 metadata, unreleased"] --> B["GASLUX-named WPF app and ISO assets"]
+    P["Published today: GASLUX Alpha a9d3e9c<br/>GASLUX names, signed v2 catalogue"] --> L["Mint 22.3 / Zorin 18.1 inherited path"]
+    C["Proposed in release-config.json<br/>GASLUX 0.5 metadata, no 0.5 release"] --> B["GASLUX-named WPF app and ISO assets"]
     C --> N["Experimental native backends:<br/>Nobara, CachyOS, Pop!_OS, Q4OS, Bazzite"]
     B --> G["Fail-closed packaged admission<br/>and release review still required"]
     N --> G
