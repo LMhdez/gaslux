@@ -1482,7 +1482,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             root_label="GASLUX_NOBARA",
             run_id="nobara-bios-lab-run-01",
             plan_id="d4" * 16,
-            disk_gib=32,
+            disk_gib=36,
         )
         # Extract live kernel/initrd via xorriso (no loop mount required).
         kernel_file = work / "vmlinuz"
@@ -1623,7 +1623,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c1.wait_exit(timeout_s=120)
         finally:
             c1.close()
-        install_rec = parse_phase_receipt(p1_log.read_text(errors="replace"), "INSTALL", required_rc="0")
+        install_rec = parse_phase_receipt(p1_log.read_text(errors="replace"), phase="INSTALL")
         results["phases"]["install"] = {"status": "PASS", "rootUuid": install_rec.get("ROOT_UUID")}
 
         # Phase 2: pure ISO-free, kernel-free, OVMF-free SeaBIOS boot from installed MBR disk
@@ -1656,11 +1656,19 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
             time.sleep(1)
-            c2.sendline("sudo poweroff")
+            c2.sendline("sudo -i")
+            c2.read_until([b"password for ", b"Password:", b"# "], timeout_s=30)
+            c2.sendline(TEST_PASSWORD_PLAIN)
+            c2.read_until([b"# "], timeout_s=30)
+            c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
         finally:
             c2.close()
-        fb = parse_phase_receipt(p2_log.read_text(errors="replace"), "FIRST_BOOT", required_rc="0")
+        fb = parse_phase_receipt(
+            p2_log.read_text(errors="replace"),
+            phase="FIRST_BOOT",
+            expected_root_uuid=disk_info["root_uuid"],
+        )
         if fb.get("FW") != "bios" or fb.get("ROOT_FSTYPE") != "ext4":
             _die(f"Nobara FIRST_BOOT BIOS check failed: {fb!r}")
         if fb.get("ROOT_UUID") != disk_info["root_uuid"]:

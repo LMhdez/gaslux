@@ -272,7 +272,11 @@ configure_nobara_target_system() {
 
     mark "130-target-system-config"
     mount_target_runtime_filesystems
-    write_target_fstab_or_die
+    if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ]; then
+        gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
+    else
+        write_target_fstab_or_die
+    fi
 
     install -d -m 0755 /mnt/target/etc/libertix /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/sbin
     printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.gaslux-stage-owner
