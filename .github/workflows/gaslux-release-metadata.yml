@@ -589,7 +589,7 @@ jobs:
       !cancelled() && success() &&
       github.repository == 'LMhdez/gaslux' &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [build_isos, build_wpf, stage_and_sign, verify_release_catalogue]
+    needs: [build_isos, build_wpf, stage_and_sign, verify_release_catalogue, publish_release]
     runs-on: ubuntu-24.04
     environment: gaslux-main-publisher
     permissions:
@@ -628,7 +628,7 @@ jobs:
           git config --global user.name 'github-actions[bot]'
           git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
           remote="https://x-access-token:${GH_TOKEN}@github.com/LMhdez/gaslux.git"
-          bash iso-tools/publish-release-pages.sh dev "$COMMIT" \
+          bash iso-tools/publish-release-pages.sh "${RELEASE_CHANNEL}" "$COMMIT" \
             "$RUNNER_TEMP/release-metadata" \
             "$RUNNER_TEMP/pages-repo" "$remote"
 
