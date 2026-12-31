@@ -1668,6 +1668,67 @@ def test_unattended_wizard_captures_and_acknowledges_every_stage(
     )
 
 
+def test_unattended_wizard_rejects_missing_transaction_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A status without a transaction id must be rejected explicitly."""
+    from contextlib import nullcontext
+
+    import pytest as _pytest
+
+    assert automation_wizard_module is not None
+    service = AutomationService(settings())
+    vm = service.validation.select_vms(["vm1"])[0]
+    reported_stages = ("compatibility-running",)
+    stage_index = {"value": 0}
+    acknowledgements: list[str] = []
+
+    class FakeSsh:
+        def __enter__(self) -> "FakeSsh":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read_text(self, path: str, **_kwargs: object) -> str:
+            assert path == "C:/ProgramData/Libertix/Automation/run.status.json"
+            return json.dumps({"sequence": 1, "stage": "compatibility-running"})
+
+        def upload_text(self, path: str, content: str, **_kwargs: object) -> None:
+            acknowledgements.append(content)
+
+        def run(self, _command: str, *, step: str, **_kwargs: object) -> CommandResult:
+            return CommandResult(stdout="", stderr="", exit_code=0)
+
+    monkeypatch.setattr(
+        service.validation,
+        "ssh",
+        lambda *_args, **_kwargs: FakeSsh(),
+    )
+    monkeypatch.setattr(
+        service,
+        "_capture_with_name",
+        lambda _vm, label, on_captured=None: (
+            on_captured(Path(f"/tmp/{label}.png")) if on_captured else Path(f"/tmp/{label}.png")
+        ),
+    )
+    monkeypatch.setattr(automation_wizard_module.time, "sleep", lambda _seconds: None)
+    result = ResultBuilder("automation")
+    with _pytest.raises(WorkflowError, match="missing a valid transaction id"):
+        service._observe_unattended_wizard(  # noqa: SLF001
+            vm,
+            AutomationOptions(
+                linux_username="linux",
+                linux_password="linux",
+                monitor_iso=False,
+            ),
+            result,
+            4321,
+            r"C:\ProgramData\Libertix\Automation\run.status.json",
+            r"C:\ProgramData\Libertix\Automation\run.ack",
+        )
+
+
 @pytest.mark.parametrize("firmware,selector", [("bios", "vm1"), ("uefi", "vm2")])
 def test_postinstall_rollback_requests_guard_then_checks_the_original_baseline(
     monkeypatch: pytest.MonkeyPatch,
@@ -2216,8 +2277,8 @@ def test_unattended_stage_polling_does_not_wait_for_a_slow_vision_provider(
     vision_started = threading.Event()
     responses = iter(
         (
-            json.dumps({"sequence": 10, "stage": "installation-started"}),
-            json.dumps({"sequence": 11, "stage": "reboot-ready"}),
+            json.dumps({"sequence": 10, "stage": "installation-started", "transactionId": "0123456789abcdef0123456789abcdef"}),
+            json.dumps({"sequence": 11, "stage": "reboot-ready", "transactionId": "0123456789abcdef0123456789abcdef"}),
         )
     )
 
@@ -2255,7 +2316,11 @@ def test_unattended_stage_polling_does_not_wait_for_a_slow_vision_provider(
             result=ResultBuilder("automation"),
         )
         assert vision_started.wait(1)
-        assert observed == {"sequence": 11, "stage": "reboot-ready"}
+        assert observed == {
+            "sequence": 11,
+            "stage": "reboot-ready",
+            "transactionId": "0123456789abcdef0123456789abcdef",
+        }
     finally:
         release_vision.set()
 
@@ -2394,8 +2459,8 @@ def test_unattended_windows_preparation_reports_vision_payment_failure(
     vm = service.validation.select_vms(["vm2"])[0]
     responses = iter(
         (
-            json.dumps({"sequence": 10, "stage": "installation-started"}),
-            json.dumps({"sequence": 11, "stage": "reboot-ready"}),
+            json.dumps({"sequence": 10, "stage": "installation-started", "transactionId": "0123456789abcdef0123456789abcdef"}),
+            json.dumps({"sequence": 11, "stage": "reboot-ready", "transactionId": "0123456789abcdef0123456789abcdef"}),
         )
     )
 

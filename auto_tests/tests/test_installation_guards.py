@@ -1978,6 +1978,12 @@ def test_unattended_warning_is_a_single_fail_safe_keyboard_dialog() -> None:
     assert "powershell.exe" not in acknowledgement
     assert "_set_warning_acknowledgement" not in wizard
     assert "_click_wizard_path" not in wizard
+    # Missing transaction ids must be rejected explicitly.
+    assert 'missing a valid transaction id' in wizard
+    # Transaction binding must be scoped to each campaign execution.
+    assert "self._unattended_transaction_id = None" in wizard
+    # Success telemetry only after a successful acknowledgement.
+    assert "if acknowledgement_written:" in wizard
 
 
 def test_unattended_mode_requires_a_development_channel_or_filepool() -> None:
