@@ -850,6 +850,11 @@ def request_windows_collector_phase(
             if remaining <= 0:
                 if track_execution:
                     raw_tail = bytes(console.buf[start_offset:]).decode("utf-8", errors="replace")
+                    if "GASLUX_PRODUCT_FAILURE=" in raw_tail:
+                        raise WindowsProductTerminalFailure(
+                            "Windows product published a terminal failure",
+                            code="windows_product_terminal_failure",
+                        )
                     if phase_ready_marker in raw_tail:
                         raise TimeoutError(
                             f"Windows shutdown marker timed out after {phase_ready_marker} "
@@ -877,6 +882,11 @@ def request_windows_collector_phase(
                     ) from exc
                 if track_execution:
                     raw_tail = bytes(console.buf[start_offset:]).decode("utf-8", errors="replace")
+                    if "GASLUX_PRODUCT_FAILURE=" in raw_tail:
+                        raise WindowsProductTerminalFailure(
+                            "Windows product published a terminal failure",
+                            code="windows_product_terminal_failure",
+                        ) from exc
                     if phase_ready_marker in raw_tail:
                         raise TimeoutError(
                             f"Windows shutdown marker timed out after {phase_ready_marker} "
@@ -1077,9 +1087,19 @@ def request_windows_collector_phase(
                     on_settle("windows_firstboot_settle_rearmed")
                 continue
             lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
+            product_failures = [
+                item for item in lines if item.startswith("GASLUX_PRODUCT_FAILURE=")
+            ]
+            if product_failures:
+                # Terminal product failure classification is deterministic: any
+                # product failure marker present in the buffer wins over ready or
+                # shutdown markers regardless of their relative ordering.
+                raise WindowsProductTerminalFailure(
+                    "Windows product published a terminal failure",
+                    code="windows_product_terminal_failure",
+                )
             if (lines.count(line) != 1 or any(
-                item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED=",
-                                 "GASLUX_PRODUCT_FAILURE="))
+                item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED="))
                 for item in lines
             )):
                 raise HarnessError("Missing or ambiguous Windows collector phase marker")

@@ -140,14 +140,19 @@ class TerminalFailureMarkerTimingTests(unittest.TestCase):
         chunks = [self.READY + b"\n", self.FAILURE + b"\n"]
         self._run(chunks)
 
-    def test_ready_first_then_failure_is_ambiguous(self):
-        # When ready appears before failure in the same buffer, the ready line is
-        # accepted only if no failure marker is present; otherwise fail closed.
+    def test_ready_first_then_failure_is_terminal(self):
+        # Terminal product failure classification is deterministic regardless of
+        # marker ordering: a product failure marker present alongside the ready
+        # marker is classified as a terminal failure, not an ambiguous HarnessError.
         console = PositionAwareConsole([self.READY + b"\n" + self.FAILURE + b"\n"])
-        with self.assertRaises(runner.HarnessError):
+        with self.assertRaises(runner.WindowsProductTerminalFailure):
             runner.request_windows_collector_phase(
                 console, "baseline", "run-123", timeout_s=2, startup_timeout_s=2
             )
+        self.assertEqual(
+            runner.phase_error_code(runner.WindowsProductTerminalFailure("x")),
+            "windows_product_terminal_failure",
+        )
 
     def test_failure_does_not_create_collector_success(self):
         # Ensure failure path does not send a collector request.
