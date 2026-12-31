@@ -1526,7 +1526,7 @@ def test_unattended_wizard_captures_and_acknowledges_every_stage(
                         "errorMessage": "Acknowledgement expired",
                     }
                     if expired_before_reboot
-                    else {"sequence": index, "stage": "reboot-ready"}
+                    else {"sequence": index, "stage": "reboot-ready", "transactionId": "0123456789abcdef0123456789abcdef"}
                 )
             return json.dumps(
                 {"sequence": index + 1, "stage": reported_stages[index], "transactionId": "0123456789abcdef0123456789abcdef"}

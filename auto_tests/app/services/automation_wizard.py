@@ -135,6 +135,7 @@ class WizardAutomationMixin:
         result: ResultBuilder,
         launch: dict[str, object],
     ) -> Literal["boot-menu", "linux-desktop", "bootnext-fallback", "installation-rollback"]:
+        self._unattended_transaction_id = None
         unattended_status_path = launch.get("unattended_status_path")
         unattended_acknowledgement_path = launch.get("unattended_acknowledgement_path")
         if not unattended_status_path or not unattended_acknowledgement_path:
@@ -172,6 +173,8 @@ class WizardAutomationMixin:
         status_path: str,
         acknowledgement_path: str,
     ) -> None:
+        # Each campaign binds its own transaction; never carry one over.
+        self._unattended_transaction_id = None
         stages_before_warning = (
             "compatibility-running",
             "compatibility-passed",
@@ -589,32 +592,9 @@ class WizardAutomationMixin:
                     "stage": values["stage"],
                 }
                 raw_transaction_id = values.get("transactionId")
-                if raw_transaction_id is not None:
-                    if not isinstance(raw_transaction_id, str) or not re.fullmatch(
-                        r"[0-9a-f]{32}", raw_transaction_id
-                    ):
-                        raise WorkflowError(
-                            "automation.unattended_status",
-                            "The unattended status carries an invalid transaction id",
-                            details={"vm": vm.name, "target": vm.host, "transactionId": raw_transaction_id},
-                        )
-                    # Continuity: every published stage must name the same transaction.
-                    bound = getattr(self, "_unattended_transaction_id", None)
-                    if bound is None:
-                        self._unattended_transaction_id = raw_transaction_id
-                    elif bound != raw_transaction_id:
-                        raise WorkflowError(
-                            "automation.unattended_status",
-                            "The unattended transaction id changed between stages",
-                            details={
-                                "vm": vm.name,
-                                "target": vm.host,
-                                "bound": bound,
-                                "observed": raw_transaction_id,
-                            },
-                        )
-                    observed["transactionId"] = raw_transaction_id
                 if observed["stage"] == "failed":
+                    if isinstance(raw_transaction_id, str):
+                        observed["transactionId"] = raw_transaction_id
                     error_message = values.get("errorMessage")
                     raise WorkflowError(
                         "automation.unattended_failure",
@@ -628,6 +608,31 @@ class WizardAutomationMixin:
                             **observed,
                         },
                     )
+                # Non-failed stages must carry a transaction id explicitly.
+                if not isinstance(raw_transaction_id, str) or not re.fullmatch(
+                    r"[0-9a-f]{32}", raw_transaction_id
+                ):
+                    raise WorkflowError(
+                        "automation.unattended_status",
+                        "The unattended status is missing a valid transaction id",
+                        details={"vm": vm.name, "target": vm.host, "transactionId": raw_transaction_id},
+                    )
+                # Continuity: every published stage must name the same transaction.
+                bound = getattr(self, "_unattended_transaction_id", None)
+                if bound is None:
+                    self._unattended_transaction_id = raw_transaction_id
+                elif bound != raw_transaction_id:
+                    raise WorkflowError(
+                        "automation.unattended_status",
+                        "The unattended transaction id changed between stages",
+                        details={
+                            "vm": vm.name,
+                            "target": vm.host,
+                            "bound": bound,
+                            "observed": raw_transaction_id,
+                        },
+                    )
+                observed["transactionId"] = raw_transaction_id
             if (
                 observe_installation_progress
                 and observed is None
@@ -816,16 +821,17 @@ class WizardAutomationMixin:
                     step="automation.unattended_acknowledgement",
                 )
                 acknowledgement_written = True
-            result.ok(
-                "automation.unattended_stage",
-                f"Unattended wizard stage captured; acknowledgement sent: {stage}",
-                vm=vm.name,
-                target=vm.vnc,
-                stage=stage,
-                sequence=sequence,
-                capture=str(captured_path),
-                acknowledgement_written=acknowledgement_written,
-            )
+            if acknowledgement_written:
+                result.ok(
+                    "automation.unattended_stage",
+                    f"Unattended wizard stage captured; acknowledgement sent: {stage}",
+                    vm=vm.name,
+                    target=vm.vnc,
+                    stage=stage,
+                    sequence=sequence,
+                    capture=str(captured_path),
+                    acknowledgement_written=True,
+                )
 
         if capture is not None:
             send_acknowledgement(capture)
