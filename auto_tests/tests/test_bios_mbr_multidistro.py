@@ -772,6 +772,70 @@ class PopOsExecutionPathTests(unittest.TestCase):
                     (False, 0),
                 )
 
+    def test_interrupted_mbr_bootcode_restore_and_fail_closed_guards(self) -> None:
+        """Exercise real gaslux_restore_mbr_bootcode_440 for power-loss recovery & uninstall."""
+        import hashlib
+        import tempfile
+
+        rollback_sh = REPO_ROOT / "assets" / "live" / "libertix-rollback-common.sh"
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            orig_code = bytes((i * 7 + 3) % 256 for i in range(440))
+            orig_sig = b"\x7e\x0a\xb1\x89"
+            orig_tail = orig_sig + b"\x00\x00" + bytes(range(64)) + b"\x55\xaa"
+            orig_mbr = orig_code + orig_tail
+            self.assertEqual(len(orig_mbr), 512)
+
+            disk = d / "target.raw"
+            disk.write_bytes(orig_mbr + b"\xaa" * 512)
+            backup = d / "mbr-before-grub.bin"
+            backup.write_bytes(orig_mbr)
+            backup_sha = hashlib.sha256(orig_mbr).hexdigest()
+
+            def _call(target: Path, bak: Path, sha: str = "") -> subprocess.CompletedProcess[str]:
+                script = (
+                    f'source "{rollback_sh}"\n'
+                    f'gaslux_restore_mbr_bootcode_440 "{target}" "{bak}" "{sha}"\n'
+                )
+                return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+            # Simulate interrupted GRUB write corrupting only bootstrap bytes 0..439.
+            corrupted = b"\xeb\xfe" + b"\xcc" * 438 + orig_tail
+            disk.write_bytes(corrupted + b"\xaa" * 512)
+
+            # Negative: wrong backup SHA-256 refuses without mutating disk.
+            bad_sha = _call(disk, backup, "0" * 64)
+            self.assertNotEqual(bad_sha.returncode, 0)
+            self.assertEqual(disk.read_bytes()[:512], corrupted)
+
+            # Negative: truncated backup refuses without mutating disk.
+            trunc = d / "trunc.bin"
+            trunc.write_bytes(orig_mbr[:440])
+            bad_len = _call(disk, trunc, "")
+            self.assertNotEqual(bad_len.returncode, 0)
+            self.assertEqual(disk.read_bytes()[:512], corrupted)
+
+            # Negative: symlink backup refuses without mutating disk.
+            link = d / "bak.link"
+            link.symlink_to(backup)
+            bad_link = _call(disk, link, backup_sha)
+            self.assertNotEqual(bad_link.returncode, 0)
+            self.assertEqual(disk.read_bytes()[:512], corrupted)
+
+            # Negative: disk signature mismatch (disk substitution) refuses without mutating disk.
+            wrong_disk = d / "wrong.raw"
+            wrong_sig_mbr = b"\xcc" * 440 + b"\x11\x22\x33\x44" + orig_tail[4:]
+            wrong_disk.write_bytes(wrong_sig_mbr)
+            bad_sig = _call(wrong_disk, backup, backup_sha)
+            self.assertNotEqual(bad_sig.returncode, 0)
+            self.assertEqual(wrong_disk.read_bytes(), wrong_sig_mbr)
+
+            # Positive: valid backup + SHA-256 restores bytes 0..439 bit-for-bit,
+            # leaving offsets 440..511 and sector 1 strictly untouched.
+            ok = _call(disk, backup, backup_sha)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(disk.read_bytes(), orig_mbr + b"\xaa" * 512)
+
 
 if __name__ == "__main__":
     unittest.main()
