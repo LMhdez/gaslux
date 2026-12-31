@@ -523,7 +523,11 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
     tools_dir = str(Path(__file__).resolve().parent)
     if tools_dir not in _sys.path:
         _sys.path.insert(0, tools_dir)
-    from gaslux_bios_mbr_lab_common import create_disposable_bios_target, verify_host_windows_bios_baseline
+    from gaslux_bios_mbr_lab_common import (
+        build_apt_update_check_script,
+        create_disposable_bios_target,
+        verify_host_windows_bios_baseline,
+    )
 
     actual_sha = _sha256_file(iso_path)
     if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
@@ -696,20 +700,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c2.clear_buf()
             _enter_root(c2)
             # Native Debian/Q4OS update through the installed system's own apt.
-            c2.sendline(
-                "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && "
-                "pkg_name=$(apt-get -s upgrade | awk '/^Inst /{print $2; exit}'); "
-                "if [ -n \"$pkg_name\" ]; then "
-                "pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); "
-                "apt-get -y upgrade && "
-                "pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); fi; "
-                "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
-                "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
-                "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
-                "dpkg --audit | wc -l | grep -qx 0 && test -f /boot/grub/grub.cfg && "
-                "test -n \"$pkg_before\" && [ \"$pkg_before\" != \"$pkg_after\" ] && "
-                "echo GASLUX_RECEIPT_UPDATE_RC=0 || echo GASLUX_RECEIPT_UPDATE_RC=1"
-            )
+            c2.sendline(build_apt_update_check_script("/boot/grub/grub.cfg"))
             c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=1200)
             time.sleep(1)
             c2.sendline("sync && poweroff")
@@ -732,11 +723,14 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "bootId": fb["BOOT_ID"],
         }
         upd = _parse_receipt(p2_log.read_text(errors="replace"), "UPDATE")
+        if upd.get("STATUS") != "UPDATED" or not upd.get("PKG_NAME") or not upd.get("PKG_BEFORE") or not upd.get("PKG_AFTER") or upd.get("PKG_BEFORE") == upd.get("PKG_AFTER"):
+            raise LifecycleError(f"Q4OS UPDATE receipt incomplete or not updated: {upd!r}")
         results["phases"]["update"] = {
             "status": "PASS",
-            "pkgName": upd.get("PKG_NAME"),
-            "pkgBefore": upd.get("PKG_BEFORE"),
-            "pkgAfter": upd.get("PKG_AFTER"),
+            "updateStatus": upd["STATUS"],
+            "pkgName": upd["PKG_NAME"],
+            "pkgBefore": upd["PKG_BEFORE"],
+            "pkgAfter": upd["PKG_AFTER"],
         }
 
         # Phase 3: post-update ISO-free SeaBIOS reboot (new boot, same root UUID)

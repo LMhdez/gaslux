@@ -355,3 +355,73 @@ def verify_host_windows_bios_baseline(
             )
         raise RuntimeError(f"Host Windows BIOS/MBR baseline verification failed: {checks!r}{detail}")
     return checks
+
+
+def enter_root_and_verify_uid0(console: object, password: str, *, timeout_s: int = 30) -> None:
+    """Elevate to root via sudo -i and explicitly verify UID 0 without relying on '#'."""
+    console.clear_buf()
+    console.sendline("sudo -i")
+    console.read_until([b"password for ", b"Password:", b"root@", b"# "], timeout_s=timeout_s)
+    buf = getattr(console, "_buf", b"")
+    if b"password for " in buf or b"Password:" in buf:
+        console.sendline(password)
+        console.read_until([b"root@", b"# ", b"Sorry, try again", b"incorrect password"], timeout_s=timeout_s)
+        buf = getattr(console, "_buf", b"")
+        if b"Sorry, try again" in buf or b"incorrect password" in buf:
+            raise RuntimeError("sudo authentication failed during root elevation")
+    console.clear_buf()
+    console.sendline('echo "GASLUX_PRIV_UID=$(id -u)"')
+    console.read_until([b"\nGASLUX_PRIV_UID=0", b"\nGASLUX_PRIV_UID="], timeout_s=timeout_s)
+    out = getattr(console, "_buf", b"")
+    if b"\nGASLUX_PRIV_UID=0" not in out:
+        raise RuntimeError("Privilege escalation failed: guest UID is not 0")
+
+
+def build_apt_update_check_script(grub_cfg_path: str = "/boot/grub/grub.cfg") -> str:
+    """Return a fail-closed bash command that performs a real APT upgrade check.
+
+    Requires:
+    - Successful repository metadata refresh (bounded lock wait).
+    - Deterministic upgrade candidate selection (reports UPDATE_NOT_AVAILABLE if none).
+    - Nonempty installed before/after versions and strict dpkg --compare-versions gt.
+    - Clean dpkg --audit and existing GRUB config.
+    """
+    return (
+        "export DEBIAN_FRONTEND=noninteractive; "
+        "upd_ok=0; "
+        "for _i in $(seq 1 40); do "
+        "  if apt-get -o DPkg::Lock::Timeout=120 update -qq; then upd_ok=1; break; fi; "
+        "  sleep 3; "
+        "done; "
+        "pkg_name=\"\"; pkg_before=\"\"; pkg_after=\"\"; upd_status=\"\"; upd_rc=1; "
+        "if [ \"$upd_ok\" -ne 1 ]; then "
+        "  upd_status=REPO_REFRESH_FAILED; "
+        "else "
+        "  pkg_name=$(apt-get -s upgrade | awk '/^Inst /{print $2; exit}'); "
+        "  if [ -z \"$pkg_name\" ]; then "
+        "    upd_status=UPDATE_NOT_AVAILABLE; "
+        "  else "
+        "    pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || true); "
+        "    if [ -z \"$pkg_before\" ]; then "
+        "      upd_status=PACKAGE_NOT_INSTALLED; "
+        "    elif ! apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::='--force-confold' install --only-upgrade \"$pkg_name\"; then "
+        "      upd_status=UPGRADE_COMMAND_FAILED; "
+        "    else "
+        "      pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || true); "
+        "      if [ -n \"$pkg_before\" ] && [ -n \"$pkg_after\" ] "
+        "         && dpkg --compare-versions \"$pkg_after\" gt \"$pkg_before\" "
+        "         && [ \"$(dpkg --audit | wc -l)\" -eq 0 ] "
+        f"         && [ -f \"{grub_cfg_path}\" ]; then "
+        "        upd_status=UPDATED; upd_rc=0; "
+        "      else "
+        "        upd_status=VERSION_ADVANCE_FAILED; "
+        "      fi; "
+        "    fi; "
+        "  fi; "
+        "fi; "
+        "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
+        "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
+        "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
+        "echo \"GASLUX_RECEIPT_UPDATE_STATUS=$upd_status\"; "
+        "echo \"GASLUX_RECEIPT_UPDATE_RC=$upd_rc\""
+    )

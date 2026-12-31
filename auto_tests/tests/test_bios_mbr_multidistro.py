@@ -864,6 +864,112 @@ class PopOsExecutionPathTests(unittest.TestCase):
         self.assertNotIn("INSTALLATION_STATE_PATH=/mnt/seed/", fn)
         self.assertNotIn("INSTALLATION_PLAN_PATH=/mnt/seed/", fn)
 
+    def test_apt_update_check_script_rejects_false_positives(self) -> None:
+        """BIOS-781-11: execute real build_apt_update_check_script against mocked apt/dpkg."""
+        import tempfile
+
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from gaslux_bios_mbr_lab_common import build_apt_update_check_script
+
+        def _run_case(
+            *,
+            update_rc: int = 0,
+            inst_line: str = "Inst curl [8.5.0-1] (8.5.0-2)",
+            ver_before: str = "8.5.0-1",
+            ver_after: str = "8.5.0-2",
+            upgrade_rc: int = 0,
+            audit_out: str = "",
+            grub_exists: bool = True,
+        ) -> dict[str, str]:
+            with tempfile.TemporaryDirectory() as td:
+                grub_cfg = Path(td) / "grub.cfg"
+                if grub_exists:
+                    grub_cfg.write_text("menuentry test {}\n", encoding="utf-8")
+                state_file = Path(td) / "upgraded"
+                script = (
+                    f"apt-get() {{\n"
+                    f'  if [ "$1" = "-s" ]; then printf "%s\\n" "{inst_line}"; return 0; fi\n'
+                    f'  for a in "$@"; do if [ "$a" = "update" ]; then return {update_rc}; fi; done\n'
+                    f'  touch "{state_file}"; return {upgrade_rc}\n'
+                    f"}}\n"
+                    f"dpkg-query() {{\n"
+                    f'  if [ -f "{state_file}" ]; then printf "%s" "{ver_after}"; else printf "%s" "{ver_before}"; fi\n'
+                    f"}}\n"
+                    f"dpkg() {{\n"
+                    f'  if [ "$1" = "--audit" ]; then printf "%s" "{audit_out}"; return 0; fi\n'
+                    f'  if [ "$1" = "--compare-versions" ]; then\n'
+                    f'    python3 -c "import sys; sys.exit(0 if sys.argv[1] > sys.argv[2] else 1)" "$2" "$4"\n'
+                    f"    return $?\n"
+                    f"  fi\n"
+                    f"}}\n"
+                    f"sleep() {{ :; }}\n"
+                    f"seq() {{ echo 1; }}\n"
+                    + build_apt_update_check_script(str(grub_cfg))
+                    + "\n"
+                )
+                res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                out: dict[str, str] = {}
+                for line in res.stdout.splitlines():
+                    if line.startswith("GASLUX_RECEIPT_UPDATE_") and "=" in line:
+                        k, v = line[len("GASLUX_RECEIPT_UPDATE_"):].split("=", 1)
+                        out[k] = v
+                return out
+
+        # Positive: genuine upgrade 8.5.0-1 -> 8.5.0-2.
+        ok = _run_case()
+        self.assertEqual((ok["RC"], ok["STATUS"], ok["PKG_BEFORE"], ok["PKG_AFTER"]), ("0", "UPDATED", "8.5.0-1", "8.5.0-2"))
+
+        # Negative controls:
+        self.assertEqual(_run_case(ver_after="")["RC"], "1")  # empty pkg_after must NOT pass
+        self.assertEqual(_run_case(ver_after="8.5.0-1")["RC"], "1")  # unchanged version
+        self.assertEqual(_run_case(ver_before="8.5.0-2", ver_after="8.5.0-1")["RC"], "1")  # downgrade
+        no_cand = _run_case(inst_line="")
+        self.assertEqual((no_cand["RC"], no_cand["STATUS"]), ("1", "UPDATE_NOT_AVAILABLE"))
+        repo_err = _run_case(update_rc=100)
+        self.assertEqual((repo_err["RC"], repo_err["STATUS"]), ("1", "REPO_REFRESH_FAILED"))
+        self.assertEqual(_run_case(upgrade_rc=1)["RC"], "1")
+        self.assertEqual(_run_case(grub_exists=False)["RC"], "1")
+
+    def test_enter_root_and_verify_uid0_behaviors(self) -> None:
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from gaslux_bios_mbr_lab_common import enter_root_and_verify_uid0
+
+        class _FakeConsole:
+            def __init__(self, responses: list[bytes]) -> None:
+                self._responses = list(responses)
+                self._buf = b""
+                self.sent: list[str] = []
+
+            def clear_buf(self) -> None:
+                self._buf = b""
+
+            def sendline(self, line: str) -> None:
+                self.sent.append(line)
+
+            def read_until(self, patterns: list[bytes], timeout_s: int = 30) -> bytes:
+                self._buf = self._responses.pop(0)
+                return self._buf
+
+        # Case 1: password prompt -> sends password, checks UID 0 -> PASS.
+        c1 = _FakeConsole([b"[sudo] password for gaslux: ", b"root@lab:~# ", b"\nGASLUX_PRIV_UID=0\n"])
+        enter_root_and_verify_uid0(c1, "secret")
+        self.assertEqual(c1.sent, ["sudo -i", "secret", 'echo "GASLUX_PRIV_UID=$(id -u)"'])
+
+        # Case 2: passwordless/cached sudo -> never sends password into root shell -> PASS.
+        c2 = _FakeConsole([b"root@lab:~# ", b"\nGASLUX_PRIV_UID=0\n"])
+        enter_root_and_verify_uid0(c2, "secret")
+        self.assertEqual(c2.sent, ["sudo -i", 'echo "GASLUX_PRIV_UID=$(id -u)"'])
+
+        # Case 3: prompt shows '#' but UID is not 0 -> must fail closed.
+        c3 = _FakeConsole([b"fake# ", b"\nGASLUX_PRIV_UID=1000\n"])
+        with self.assertRaises(RuntimeError):
+            enter_root_and_verify_uid0(c3, "secret")
+
 
 if __name__ == "__main__":
     unittest.main()

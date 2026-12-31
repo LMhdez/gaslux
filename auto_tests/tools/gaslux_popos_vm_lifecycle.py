@@ -500,7 +500,12 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
     tools_dir = str(Path(__file__).resolve().parent)
     if tools_dir not in _sys.path:
         _sys.path.insert(0, tools_dir)
-    from gaslux_bios_mbr_lab_common import create_disposable_bios_target, verify_host_windows_bios_baseline
+    from gaslux_bios_mbr_lab_common import (
+        build_apt_update_check_script,
+        create_disposable_bios_target,
+        enter_root_and_verify_uid0,
+        verify_host_windows_bios_baseline,
+    )
 
     actual_sha = _sha256_file(iso_path)
     if actual_sha != expected_sha256 or iso_path.stat().st_size != POPOS_PINNED_SIZE_BYTES:
@@ -699,32 +704,10 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 "test -f /boot/grub/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
-            c2.clear_buf()
-            c2.sendline("sudo -i")
-            c2.read_until([b"password for ", b"Password:"], timeout_s=30)
-            c2.sendline(TEST_PASSWORD_PLAIN)
-            c2.read_until([b"# "], timeout_s=30)
+            enter_root_and_verify_uid0(c2, TEST_PASSWORD_PLAIN)
             c2.clear_buf()
             # Native Pop!_OS/Ubuntu update through the installed system's own apt.
-            c2.sendline(
-                "export DEBIAN_FRONTEND=noninteractive; "
-                "for _i in $(seq 1 40); do "
-                "  apt-get -o DPkg::Lock::Timeout=120 update -qq && break; "
-                "  sleep 3; "
-                "done; "
-                "pkg_name=$(apt-get -s upgrade | awk '/^Inst /{print $2; exit}'); "
-                "pkg_before=\"\"; pkg_after=\"\"; "
-                "if [ -n \"$pkg_name\" ]; then "
-                "pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); "
-                "apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::='--force-confold' install --only-upgrade \"$pkg_name\" && "
-                "pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); fi; "
-                "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
-                "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
-                "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
-                "test \"$(dpkg --audit | wc -l)\" -eq 0 && test -f /boot/grub/grub.cfg && "
-                "test -n \"$pkg_before\" && [ \"$pkg_before\" != \"$pkg_after\" ] && "
-                "echo GASLUX_RECEIPT_UPDATE_RC=0 || echo GASLUX_RECEIPT_UPDATE_RC=1"
-            )
+            c2.sendline(build_apt_update_check_script("/boot/grub/grub.cfg"))
             c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=1200)
             time.sleep(1)
             c2.sendline("sync && poweroff")
@@ -744,11 +727,14 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "bootId": first_boot["BOOT_ID"],
         }
         upd = _parse_receipt(p2_log.read_text(errors="replace"), "UPDATE")
+        if upd.get("STATUS") != "UPDATED" or not upd.get("PKG_NAME") or not upd.get("PKG_BEFORE") or not upd.get("PKG_AFTER") or upd.get("PKG_BEFORE") == upd.get("PKG_AFTER"):
+            raise LifecycleError(f"Pop!_OS UPDATE receipt incomplete or not updated: {upd!r}")
         results["phases"]["update"] = {
             "status": "PASS",
-            "pkgName": upd.get("PKG_NAME"),
-            "pkgBefore": upd.get("PKG_BEFORE"),
-            "pkgAfter": upd.get("PKG_AFTER"),
+            "updateStatus": upd["STATUS"],
+            "pkgName": upd["PKG_NAME"],
+            "pkgBefore": upd["PKG_BEFORE"],
+            "pkgAfter": upd["PKG_AFTER"],
         }
 
         # Phase 3: post-update ISO-free SeaBIOS reboot (new boot_id, same root UUID)
@@ -772,11 +758,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 "test -f /boot/grub/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
             c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
-            time.sleep(1)
-            c3.sendline("sudo -i")
-            c3.read_until([b"password for ", b"Password:"], timeout_s=30)
-            c3.sendline(TEST_PASSWORD_PLAIN)
-            c3.read_until([b"# "], timeout_s=30)
+            enter_root_and_verify_uid0(c3, TEST_PASSWORD_PLAIN)
             c3.sendline("sync && poweroff")
             c3.wait_exit(timeout_s=120)
         finally:

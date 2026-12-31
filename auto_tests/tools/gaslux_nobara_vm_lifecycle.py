@@ -1452,6 +1452,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         sys.path.insert(0, tools_dir)
     from gaslux_bios_mbr_lab_common import (
         create_disposable_bios_target,
+        enter_root_and_verify_uid0,
         verify_host_windows_bios_baseline,
     )
 
@@ -1655,11 +1656,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 "test -f /boot/grub2/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
-            time.sleep(1)
-            c2.sendline("sudo -i")
-            c2.read_until([b"password for ", b"Password:", b"# "], timeout_s=30)
-            c2.sendline(TEST_PASSWORD_PLAIN)
-            c2.read_until([b"# "], timeout_s=30)
+            enter_root_and_verify_uid0(c2, TEST_PASSWORD_PLAIN)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
         finally:
