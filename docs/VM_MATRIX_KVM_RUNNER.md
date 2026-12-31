@@ -1903,7 +1903,10 @@ is unknown.
 The collector now binds telemetry to both the plan ID and the nested
 `runtime.recoveryRunId`. It observes only increasing ledger revisions and
 increasing size of the exact UEFI mini-ISO in the transaction's `live-media`
-directory, not the shared downloads directory. The Windows product publishes
+directory, not the shared downloads directory. The watched ISO name comes from
+the bound plan's `distribution.liveIsoUrl` leaf and accepts only the exact
+current `gaslux-installer-uefi.iso` name or the exact legacy
+`libertix-installer-uefi.iso` URL name; unknown names fail closed. The Windows product publishes
 a best-effort transaction- and sequence-bound diagnostic after consuming the
 `installation-started` ACK. The host only records the exact serial line, as
 `guest_reported_installation_started_ack_consumed`. The stdout milestones and

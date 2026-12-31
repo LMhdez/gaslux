@@ -59,8 +59,14 @@ $otherMediaDir = Join-Path $env:ProgramData "Libertix\Downloads\$other\live-medi
 [IO.Directory]::CreateDirectory($otherMediaDir) | Out-Null
 $ledgerPath = Join-Path $txnDir 'installation-state.json'
 $planPath = Join-Path $txnDir 'installation-plan.json'
-$isoName = 'libertix-installer-uefi.iso'
+$isoName = 'gaslux-installer-uefi.iso'
 $iso = Join-Path $mediaDir $isoName
+function Set-Plan([string]$Url, [string]$Directory, [string]$Id) {
+  @{
+    schemaVersion = 4; planId = $Id; runtime = @{ recoveryRunId = $Id }
+    distribution = @{ liveIsoUrl = $Url }
+  } | ConvertTo-Json -Compress -Depth 5 | Set-Content -LiteralPath (Join-Path $Directory 'installation-plan.json')
+}
 $progress = @{ Revision = -1; Bytes = [int64]0; LedgerStage = '' }
 Set-Ledger 2
 [IO.File]::WriteAllBytes($iso, [byte[]]::new(10))
@@ -76,8 +82,7 @@ foreach ($badPlan in @(
   Capture-Progress 'invalid-plan'
 }
 
-@{ schemaVersion = 4; planId = $txn; runtime = @{ recoveryRunId = $txn } } |
-  ConvertTo-Json -Compress | Set-Content -LiteralPath $planPath
+Set-Plan 'https://example.test/filepool/gaslux-installer-uefi.iso' $txnDir $txn
 Capture-Progress 'bound'
 [IO.File]::WriteAllBytes((Join-Path $mediaDir "$isoName.partial"), [byte[]]::new(50))
 [IO.File]::WriteAllBytes((Join-Path $otherMediaDir $isoName), [byte[]]::new(50))
@@ -95,6 +100,22 @@ if ($IsLinux) {
   try { $stream.SetLength(2GB + 1) } finally { $stream.Dispose() }
   Capture-Progress 'oversized'
 }
+[IO.File]::WriteAllBytes((Join-Path $mediaDir 'other-installer-uefi.iso'), [byte[]]::new(25))
+Set-Plan 'https://example.test/filepool/other-installer-uefi.iso' $txnDir $txn
+Capture-Progress 'unknown-name'
+$legacyTxn = 'c' * 32
+$legacyDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$legacyTxn"
+$legacyMediaDir = Join-Path $env:ProgramData "Libertix\Downloads\$legacyTxn\live-media"
+[IO.Directory]::CreateDirectory($legacyDir) | Out-Null
+[IO.Directory]::CreateDirectory($legacyMediaDir) | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $legacyMediaDir 'libertix-installer-uefi.iso'), [byte[]]::new(30))
+@{ schemaVersion = 1; planId = $legacyTxn; revision = 1
+   progress = @{ stage = 'live-iso-download'; overallPercent = 25 } } |
+  ConvertTo-Json -Compress -Depth 5 | Set-Content -LiteralPath (Join-Path $legacyDir 'installation-state.json')
+Set-Plan 'https://example.test/filepool/libertix-installer-uefi.iso' $legacyDir $legacyTxn
+'legacy-contract'
+$legacyProgress = @{ Revision = -1; Bytes = [int64]0; LedgerStage = '' }
+Update-GasluxProductProgress $legacyTxn $legacyProgress 'installation-started'
 
 $ackPath = Join-Path $txnDir 'stage-ack.json'
 "missing-ack=$(Test-InstallationStartAcknowledged $ackPath 8 $txn)"
@@ -120,6 +141,9 @@ $ackPath = Join-Path $txnDir 'stage-ack.json'
             "GASLUX_PRODUCT_LEDGER=rev=3;stage=live-iso-download;pct=25",
             "GASLUX_PRODUCT_BYTES=bytes=15;delta=5;stage=live-iso-download",
             "stale", *(["oversized"] if sys.platform == "linux" else []),
+            "unknown-name", "legacy-contract",
+            "GASLUX_PRODUCT_LEDGER=rev=1;stage=live-iso-download;pct=25",
+            "GASLUX_PRODUCT_BYTES=bytes=30;delta=30;stage=live-iso-download",
             "missing-ack=False", "wrong-txn-ack=False",
             "wrong-sequence-ack=False", "matching-ack=True",
         ])

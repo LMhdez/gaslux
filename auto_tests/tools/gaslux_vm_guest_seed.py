@@ -1095,8 +1095,26 @@ function Update-GasluxProductProgress([string]$Txn, [hashtable]$Progress, [strin
     }
   } catch { }
 
-  # The protected UEFI local filepool writes to this exact destination.
-  $isoPath = Join-Path $env:SystemDrive "ProgramData\Libertix\Downloads\$Txn\live-media\libertix-installer-uefi.iso"
+  # The installer stages the exact liveIsoUrl leaf in this transaction directory.
+  $liveIsoName = $null
+  try {
+    [Uri]$liveIsoUri = $null
+    if (-not [Uri]::TryCreate([string]$plan.distribution.liveIsoUrl, [UriKind]::Absolute, [ref]$liveIsoUri) -or
+        $liveIsoUri.Scheme -notin @('http', 'https') -or
+        -not [string]::IsNullOrEmpty($liveIsoUri.UserInfo) -or
+        -not [string]::IsNullOrEmpty($liveIsoUri.Query) -or
+        -not [string]::IsNullOrEmpty($liveIsoUri.Fragment)) { return }
+    $liveIsoPath = $liveIsoUri.AbsolutePath
+    $liveIsoSlash = $liveIsoPath.LastIndexOf('/')
+    if ($liveIsoSlash -lt 0) { return }
+    $liveIsoLeaf = $liveIsoPath.Substring($liveIsoSlash + 1)
+    if ($liveIsoLeaf -ceq 'gaslux-installer-uefi.iso') {
+      $liveIsoName = 'gaslux-installer-uefi.iso'
+    } elseif ($liveIsoLeaf -ceq 'libertix-installer-uefi.iso') {
+      $liveIsoName = 'libertix-installer-uefi.iso'
+    } else { return }
+  } catch { return }
+  $isoPath = Join-Path $env:SystemDrive "ProgramData\Libertix\Downloads\$Txn\live-media\$liveIsoName"
   try {
     $iso = Get-Item -LiteralPath $isoPath -ErrorAction Stop
     if ($iso -is [IO.FileInfo] -and -not ($iso.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
