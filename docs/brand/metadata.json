@@ -4,13 +4,16 @@
   "schemaVersion": 1,
   "websiteTitle": "Gaslux — Linux alongside Windows, without a USB stick",
   "tagline": "Linux alongside Windows. No USB stick. No manual Linux installer.",
-  "githubDescription": "GASLUX is an open-source, USB-free Linux installer project for dual-booting alongside Windows. Development prereleases only.",
+  "githubDescription": "GASLUX is an open-source, USB-free Linux installer for dual-booting alongside Windows. Alpha prereleases only; no stable release.",
+  "githubHomepage": "https://github.com/LMhdez/gaslux/releases",
   "githubTopics": [
     "bios",
     "dual-boot",
+    "gaslux",
     "gpl-3",
     "linux",
     "linux-installer",
+    "secure-boot",
     "uefi",
     "windows"
   ],
