@@ -1664,12 +1664,55 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 "test -f /boot/grub2/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            c2.clear_buf()
+            # Native GPG-verified DNF upgrade (reusing Nobara UEFI update semantics, BIOS grub2-mkconfig).
+            c2.sendline(
+                "update_rc=1; update_status=FAIL_OFFLINE; gpg_verified=false; "
+                "target_pkg=''; pkg_before=unknown; pkg_after=unknown; changed_count=0; "
+                "before_tsv=$(mktemp); after_tsv=$(mktemp); avail_out=$(mktemp); "
+                "if ! rpm -qa --qf '%{NAME}\\t%{NEVRA}\\n' | sort > \"$before_tsv\"; then "
+                "  update_status=FAIL_RPM_INVENTORY; "
+                "elif dnf -q makecache --setopt=gpgcheck=1 --setopt=retries=3 --setopt=timeout=30; then "
+                "  dnf check-upgrade --setopt=gpgcheck=1 --setopt=retries=3 --setopt=timeout=30 > \"$avail_out\" 2>&1; check_rc=$?; "
+                "  if [ \"$check_rc\" -eq 100 ]; then "
+                "    for pref in tzdata ca-certificates curl bash nobara-release; do "
+                "      cand=$(awk -v p=\"$pref\" '$1 ~ \"^\"p\"(\\\\.|$)\" {print $1; exit}' \"$avail_out\"); "
+                "      if [ -n \"$cand\" ]; then target_pkg=\"$cand\"; break; fi; "
+                "    done; "
+                "    if [ -z \"$target_pkg\" ]; then "
+                "      target_pkg=$(awk '/^Obsoleting/{exit} NF>=3 && $1 !~ /^(Security|Last|Updating|Installed)/ && $1 ~ /\\.[A-Za-z0-9_]+$/ {print $1; exit}' \"$avail_out\"); "
+                "    fi; "
+                "    target_name=\"${target_pkg%.*}\"; [ -n \"$target_name\" ] || target_name=nobara-release; "
+                "    pkg_before=$(rpm -q --qf '%{NEVRA}\\n' \"$target_name\" 2>/dev/null | tail -n 1 || true); "
+                "    if [ -n \"$pkg_before\" ] && dnf -y upgrade --setopt=gpgcheck=1 --setopt=retries=3 --setopt=timeout=60 \"$target_name\"; then "
+                "      gpg_verified=true; "
+                "      pkg_after=$(rpm -q --qf '%{NEVRA}\\n' \"$target_name\" 2>/dev/null | tail -n 1 || true); "
+                "      if rpm -qa --qf '%{NAME}\\t%{NEVRA}\\n' | sort > \"$after_tsv\"; then "
+                "        changed_count=$(comm -13 \"$before_tsv\" \"$after_tsv\" | wc -l | tr -d ' '); "
+                "        if [ \"$changed_count\" -gt 0 ] && [ -n \"$pkg_after\" ] && [ \"$pkg_after\" != \"$pkg_before\" ] && test -f /boot/grub2/grub.cfg; then "
+                "          update_status=PASS_VERSION_CHANGED; update_rc=0; "
+                "        else update_status=FAIL_NO_VERSION_CHANGE; fi; "
+                "      else update_status=FAIL_RPM_INVENTORY; fi; "
+                "    else update_status=FAIL_DNF_ERROR; fi; "
+                "  elif [ \"$check_rc\" -eq 0 ]; then update_status=UPDATE_NOT_AVAILABLE; "
+                "  else update_status=FAIL_DNF_ERROR; fi; "
+                "fi; rm -f \"$before_tsv\" \"$after_tsv\" \"$avail_out\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=${target_pkg:-none}\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_CHANGED_RPM_COUNT=$changed_count\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_GPG_VERIFIED=$gpg_verified\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_STATUS=$update_status\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_RC=$update_rc\""
+            )
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=1200)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
         finally:
             c2.close()
+        p2_text = p2_log.read_text(errors="replace")
         fb = parse_phase_receipt(
-            p2_log.read_text(errors="replace"),
+            p2_text,
             phase="FIRST_BOOT",
             expected_root_uuid=disk_info["root_uuid"],
         )
@@ -1685,6 +1728,64 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "osId": fb.get("OS_ID"),
             "kernel": fb.get("KERNEL"),
             "bootId": fb["BOOT_ID"],
+        }
+        upd = parse_phase_receipt(p2_text, phase="UPDATE")
+        if upd.get("STATUS") != "PASS_VERSION_CHANGED" or not upd.get("PKG_BEFORE") or not upd.get("PKG_AFTER") or upd.get("PKG_BEFORE") == upd.get("PKG_AFTER"):
+            _die(f"Nobara BIOS UPDATE did not advance a real RPM version: {upd!r}")
+        results["phases"]["update"] = {
+            "status": upd["STATUS"],
+            "pkgName": upd.get("PKG_NAME"),
+            "pkgBefore": upd["PKG_BEFORE"],
+            "pkgAfter": upd["PKG_AFTER"],
+            "changedRpmCount": upd.get("CHANGED_RPM_COUNT"),
+            "gpgVerified": upd.get("GPG_VERIFIED"),
+        }
+
+        # Phase 3: post-update ISO-free SeaBIOS reboot verifying new BOOT_ID and package persistence
+        p3_log = evidence_dir / "phase3-bios-post-update-reboot.serial.log"
+        c3 = SerialConsole(p2_cmd, p3_log)
+        upgraded_nevra = upd["PKG_AFTER"]
+        upgraded_name = (upd.get("PKG_NAME") or "nobara-release").rsplit(".", 1)[0]
+        try:
+            c3.read_until([b"login:"], timeout_s=240 if kvm_ok else 480)
+            c3.sendline(TEST_USER)
+            c3.read_until([b"Password:"], timeout_s=30)
+            c3.sendline(TEST_PASSWORD_PLAIN)
+            c3.read_until([b"$ ", b"# "], timeout_s=30)
+            enter_root_and_verify_uid0(c3, TEST_PASSWORD_PLAIN)
+            c3.clear_buf()
+            c3.sendline(
+                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=bios || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=uefi; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                f"cur_nevra=$(rpm -q --qf '%{{NEVRA}}\\n' '{upgraded_name}' 2>/dev/null | tail -n 1 || true); "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG_NEVRA=$cur_nevra\"; "
+                f"test -f /boot/grub2/grub.cfg && test ! -d /sys/firmware/efi && [ \"$cur_nevra\" = '{upgraded_nevra}' ] && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0 || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=1"
+            )
+            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0", b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=1"], timeout_s=60)
+            c3.sendline("sync && poweroff")
+            c3.wait_exit(timeout_s=120)
+        finally:
+            c3.close()
+        rb = parse_phase_receipt(
+            p3_log.read_text(errors="replace"),
+            phase="POST_UPDATE_REBOOT",
+            expected_root_uuid=disk_info["root_uuid"],
+            previous_boot_id=fb["BOOT_ID"],
+        )
+        if rb.get("FW") != "bios" or rb.get("PKG_NEVRA") != upgraded_nevra:
+            _die(f"Nobara BIOS POST_UPDATE_REBOOT verification failed: {rb!r}")
+        results["phases"]["postUpdateReboot"] = {
+            "status": "PASS",
+            "firmware": rb["FW"],
+            "osId": rb.get("OS_ID"),
+            "kernel": rb.get("KERNEL"),
+            "bootId": rb["BOOT_ID"],
+            "pkgNevra": rb["PKG_NEVRA"],
         }
         results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(work, disk_info)
         results["status"] = "PASS"
@@ -1708,7 +1809,20 @@ def main() -> int:
     if args.firmware == "bios":
         report = run_bios_lifecycle(args.iso, args.sha256, args.evidence_dir)
         print(json.dumps(report, indent=2))
-        return 0 if report.get("status") == "PASS" else 1
+        phases = report.get("phases", {})
+        if report.get("status") != "PASS":
+            return 1
+        if phases.get("install", {}).get("status") != "PASS":
+            return 1
+        if phases.get("firstBoot", {}).get("status") != "PASS":
+            return 1
+        if phases.get("update", {}).get("status") != "PASS_VERSION_CHANGED":
+            return 1
+        if phases.get("postUpdateReboot", {}).get("status") != "PASS":
+            return 1
+        if not report.get("hostWindowsBaseline"):
+            return 1
+        return 0
     report = run_lifecycle(args.iso, args.sha256, args.evidence_dir)
     print(json.dumps(report, indent=2))
     phases = report.get("phases", {})
