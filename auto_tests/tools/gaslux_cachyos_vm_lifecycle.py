@@ -573,6 +573,12 @@ def _create_seed_and_live_efi(
         "rc=$?\n"
         "set -e\n"
         "if [ \"$rc\" -eq 0 ]; then\n"
+        "  curl -fsSL -o /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst 'https://archive.cachyos.org/archive/linux-cachyos-7.3.7-2-x86_64.pkg.tar.zst'\n"
+        "  curl -fsSL -o /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst.sig 'https://archive.cachyos.org/archive/linux-cachyos-7.3.7-2-x86_64.pkg.tar.zst.sig'\n"
+        "  pacman-key --verify /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst.sig /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst\n"
+        "  arch-chroot /mnt/target pacman -U --noconfirm /var/tmp/linux-cachyos-old.pkg.tar.zst\n"
+        "  rm -f /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst.sig\n"
+        "  arch-chroot /mnt/target mkinitcpio -P\n"
         "  cp \"$GASLUX_LIB_DIR/gaslux-cachyos-install.sh\" /mnt/target/usr/local/bin/gaslux-cachyos-install.sh\n"
         "  cp \"$GASLUX_LIB_DIR/libertix-uefi-bootentries.py\" /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
         "  chmod +x /mnt/target/usr/local/bin/gaslux-cachyos-install.sh /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
@@ -908,7 +914,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.clear_buf()
             c2.sendline(
                 "pacman -Sy --noconfirm >/dev/null && "
-                "pkg_name=$(pacman -Qu | awk 'NR==1{print $1}'); "
+                "pkg_name=$(pacman -Qu | awk 'NR==1{first=$1} $1==\"linux-cachyos\"{k=$1} END{if(k)print k; else print first}'); "
                 "if [ -z \"$pkg_name\" ]; then "
                 "pkg_name=tzdata; "
                 "curl -fsSL -o /tmp/tzdata-old.pkg.tar.zst 'https://archive.archlinux.org/packages/t/tzdata/tzdata-2026e-1-x86_64.pkg.tar.zst' && "
