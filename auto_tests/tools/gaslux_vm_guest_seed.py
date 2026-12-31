@@ -1095,8 +1095,10 @@ function Update-GasluxProductProgress([string]$Txn, [hashtable]$Progress, [strin
     }
   } catch { }
 
-  # The installer stages the exact liveIsoUrl leaf in this transaction directory.
-  $liveIsoName = $null
+  # The current pinned installer accepts the branded or legacy source URL
+  # leaf, but always stages the download to the branded transaction
+  # destination ($InstallerIsoName = 'gaslux-installer-uefi.iso'). A legacy
+  # URL changes only the local-filepool source name, never the destination.
   try {
     [Uri]$liveIsoUri = $null
     if (-not [Uri]::TryCreate([string]$plan.distribution.liveIsoUrl, [UriKind]::Absolute, [ref]$liveIsoUri) -or
@@ -1108,13 +1110,10 @@ function Update-GasluxProductProgress([string]$Txn, [hashtable]$Progress, [strin
     $liveIsoSlash = $liveIsoPath.LastIndexOf('/')
     if ($liveIsoSlash -lt 0) { return }
     $liveIsoLeaf = $liveIsoPath.Substring($liveIsoSlash + 1)
-    if ($liveIsoLeaf -ceq 'gaslux-installer-uefi.iso') {
-      $liveIsoName = 'gaslux-installer-uefi.iso'
-    } elseif ($liveIsoLeaf -ceq 'libertix-installer-uefi.iso') {
-      $liveIsoName = 'libertix-installer-uefi.iso'
-    } else { return }
+    if ($liveIsoLeaf -cne 'gaslux-installer-uefi.iso' -and
+        $liveIsoLeaf -cne 'libertix-installer-uefi.iso') { return }
   } catch { return }
-  $isoPath = Join-Path $env:SystemDrive "ProgramData\Libertix\Downloads\$Txn\live-media\$liveIsoName"
+  $isoPath = Join-Path $env:SystemDrive "ProgramData\Libertix\Downloads\$Txn\live-media\gaslux-installer-uefi.iso"
   try {
     $iso = Get-Item -LiteralPath $isoPath -ErrorAction Stop
     if ($iso -is [IO.FileInfo] -and -not ($iso.Attributes -band [IO.FileAttributes]::ReparsePoint) -and

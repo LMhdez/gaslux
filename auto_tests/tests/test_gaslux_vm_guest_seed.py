@@ -86,6 +86,7 @@ Set-Plan 'https://example.test/filepool/gaslux-installer-uefi.iso' $txnDir $txn
 Capture-Progress 'bound'
 [IO.File]::WriteAllBytes((Join-Path $mediaDir "$isoName.partial"), [byte[]]::new(50))
 [IO.File]::WriteAllBytes((Join-Path $otherMediaDir $isoName), [byte[]]::new(50))
+[IO.File]::WriteAllBytes((Join-Path $mediaDir 'libertix-installer-uefi.iso'), [byte[]]::new(40))
 Capture-Progress 'unrelated-growth-and-duplicate'
 Set-Ledger 3 $other
 Capture-Progress 'wrong-ledger'
@@ -108,12 +109,13 @@ $legacyDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$legacyTxn"
 $legacyMediaDir = Join-Path $env:ProgramData "Libertix\Downloads\$legacyTxn\live-media"
 [IO.Directory]::CreateDirectory($legacyDir) | Out-Null
 [IO.Directory]::CreateDirectory($legacyMediaDir) | Out-Null
-[IO.File]::WriteAllBytes((Join-Path $legacyMediaDir 'libertix-installer-uefi.iso'), [byte[]]::new(30))
+[IO.File]::WriteAllBytes((Join-Path $legacyMediaDir $isoName), [byte[]]::new(30))
+[IO.File]::WriteAllBytes((Join-Path $legacyMediaDir 'libertix-installer-uefi.iso'), [byte[]]::new(99))
 @{ schemaVersion = 1; planId = $legacyTxn; revision = 1
    progress = @{ stage = 'live-iso-download'; overallPercent = 25 } } |
   ConvertTo-Json -Compress -Depth 5 | Set-Content -LiteralPath (Join-Path $legacyDir 'installation-state.json')
 Set-Plan 'https://example.test/filepool/libertix-installer-uefi.iso' $legacyDir $legacyTxn
-'legacy-contract'
+'legacy-source-url'
 $legacyProgress = @{ Revision = -1; Bytes = [int64]0; LedgerStage = '' }
 Update-GasluxProductProgress $legacyTxn $legacyProgress 'installation-started'
 
@@ -141,12 +143,23 @@ $ackPath = Join-Path $txnDir 'stage-ack.json'
             "GASLUX_PRODUCT_LEDGER=rev=3;stage=live-iso-download;pct=25",
             "GASLUX_PRODUCT_BYTES=bytes=15;delta=5;stage=live-iso-download",
             "stale", *(["oversized"] if sys.platform == "linux" else []),
-            "unknown-name", "legacy-contract",
+            "unknown-name", "legacy-source-url",
             "GASLUX_PRODUCT_LEDGER=rev=1;stage=live-iso-download;pct=25",
             "GASLUX_PRODUCT_BYTES=bytes=30;delta=30;stage=live-iso-download",
             "missing-ack=False", "wrong-txn-ack=False",
             "wrong-sequence-ack=False", "matching-ack=True",
         ])
+
+    def test_collector_destination_matches_installer_iso_name_contract(self):
+        root = Path(__file__).resolve().parents[2]
+        installer = (root / "Scripts/libertix-uefi-install.ps1").read_text(encoding="utf-8")
+        staging = (root / "Scripts/uefi/Libertix.Uefi.Staging.ps1").read_text(encoding="utf-8")
+        self.assertIn('$InstallerIsoName = "gaslux-installer-uefi.iso"', installer)
+        self.assertIn('$isoPath = Join-Path $tmpDir $InstallerIsoName', staging)
+        self.assertIn(
+            '"ProgramData\\Libertix\\Downloads\\$Txn\\live-media\\gaslux-installer-uefi.iso"',
+            seed.WINDOWS_COLLECTOR_PS1,
+        )
 
     def test_verify_windows_integrity_pair_matches_only_identical_64hex(self):
         with tempfile.TemporaryDirectory() as tmp:
