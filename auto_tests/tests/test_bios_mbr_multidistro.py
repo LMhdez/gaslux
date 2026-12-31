@@ -666,5 +666,44 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             self.assertEqual(f2["BOOT_ID"], b2)
 
 
+def _bash_function_body(path: Path, name: str) -> str:
+    """Return the exact body of one top-level bash function (scoped, never file-wide)."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith(f"{name}() {{"))
+    end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
+    return "\n".join(lines[start : end + 1])
+
+
+class PopOsExecutionPathTests(unittest.TestCase):
+    SCRIPT = LIVE_DIR / "gaslux-popos-install.sh"
+
+    def test_uefi_function_is_not_given_bios_transitions(self) -> None:
+        body = _bash_function_body(self.SCRIPT, "install_popos_target_and_bootloader_or_die")
+        self.assertNotIn("start_installation_state_step", body)
+        self.assertNotIn("complete_installation_state_step", body)
+        self.assertNotIn("i386-pc", body)
+        self.assertIn("/boot/efi", body)
+
+    def test_bios_function_transitions_follow_real_work(self) -> None:
+        body = _bash_function_body(self.SCRIPT, "install_popos_bios_mbr_target_and_bootloader_or_die")
+        order = [
+            body.index("persist-intent"),
+            body.index("run_logged distinst"),
+            body.index('complete_installation_state_step "live.distribution-extracted"'),
+            body.index('mount --bind "/$mp"'),
+            body.index('start_installation_state_step "target.system-configured"'),
+            body.index("useradd"),
+            body.index('complete_installation_state_step "target.system-configured"'),
+            body.index('start_installation_state_step "target.bootloader-installed"'),
+            body.index("grub-install --target=i386-pc"),
+            body.index('complete_installation_state_step "target.bootloader-installed"'),
+        ]
+        self.assertEqual(order, sorted(order))
+        pre_distinst = body[: body.index("run_logged distinst")]
+        self.assertNotIn('complete_installation_state_step "live.distribution-extracted"', pre_distinst)
+        self.assertNotIn('"target.system-configured"', pre_distinst)
+        self.assertNotIn("/boot/efi", body)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -173,11 +173,6 @@ install_popos_target_and_bootloader_or_die() {
     mountpoint -q /mnt/target/boot/efi || run_logged mount -t vfat "$esp_part" /mnt/target/boot/efi
 
     # Ensure user & password exist on target.
-    for mp in dev dev/pts proc sys run; do
-        mountpoint -q "/mnt/target/$mp" || run_logged mount --bind "/$mp" "/mnt/target/$mp"
-    done
-    start_installation_state_step "target.system-configured" || \
-        die "Failed to start target.system-configured after distinst"
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
         run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
     fi
@@ -316,6 +311,11 @@ PY
     gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
     gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
 
+    for mp in dev dev/pts proc sys run; do
+        mountpoint -q "/mnt/target/$mp" || run_logged mount --bind "/$mp" "/mnt/target/$mp"
+    done
+    start_installation_state_step "target.system-configured" || \
+        die "Failed to start target.system-configured after distinst"
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
         run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
     fi
