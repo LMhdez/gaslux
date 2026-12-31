@@ -358,33 +358,46 @@ def verify_host_windows_bios_baseline(
 
 
 def enter_root_and_verify_uid0(console: object, password: str, *, timeout_s: int = 30) -> None:
-    """Elevate to root via sudo -i and explicitly verify UID 0 without relying on '#'."""
+    """Elevate to root via sudo -i using only the public SerialConsole contract.
+
+    Works identically across Pop!_OS/Q4OS/CachyOS (_buf) and Nobara (buf) without
+    accessing private buffer attributes, and verifies guest UID 0 explicitly.
+    """
     console.clear_buf()
     console.sendline("sudo -i")
-    console.read_until([b"password for ", b"Password:", b"root@", b"# "], timeout_s=timeout_s)
-    buf = getattr(console, "_buf", b"")
-    if b"password for " in buf or b"Password:" in buf:
+    resp = console.read_until([b"password for ", b"Password:", b"root@", b"# "], timeout_s=timeout_s)
+    if b"password for " in resp or b"Password:" in resp:
         console.sendline(password)
-        console.read_until([b"root@", b"# ", b"Sorry, try again", b"incorrect password"], timeout_s=timeout_s)
-        buf = getattr(console, "_buf", b"")
-        if b"Sorry, try again" in buf or b"incorrect password" in buf:
+        auth_resp = console.read_until(
+            [b"Sorry, try again", b"incorrect password", b"root@", b"# "],
+            timeout_s=timeout_s,
+        )
+        if b"Sorry, try again" in auth_resp or b"incorrect password" in auth_resp:
             raise RuntimeError("sudo authentication failed during root elevation")
     console.clear_buf()
-    console.sendline('echo "GASLUX_PRIV_UID=$(id -u)"')
-    console.read_until([b"\nGASLUX_PRIV_UID=0", b"\nGASLUX_PRIV_UID="], timeout_s=timeout_s)
-    out = getattr(console, "_buf", b"")
-    if b"\nGASLUX_PRIV_UID=0" not in out:
+    console.sendline('test "$(id -u)" -eq 0 && echo GASLUX_PRIV_UID_OK=0 || echo GASLUX_PRIV_UID_OK=1')
+    uid_resp = console.read_until(
+        [
+            b"\nGASLUX_PRIV_UID_OK=0\r",
+            b"\nGASLUX_PRIV_UID_OK=0\n",
+            b"\nGASLUX_PRIV_UID_OK=1\r",
+            b"\nGASLUX_PRIV_UID_OK=1\n",
+        ],
+        timeout_s=timeout_s,
+    )
+    if b"\nGASLUX_PRIV_UID_OK=0\r" not in uid_resp and b"\nGASLUX_PRIV_UID_OK=0\n" not in uid_resp:
         raise RuntimeError("Privilege escalation failed: guest UID is not 0")
 
 
 def build_apt_update_check_script(grub_cfg_path: str = "/boot/grub/grub.cfg") -> str:
     """Return a fail-closed bash command that performs a real APT upgrade check.
 
-    Requires:
+    Requires (without pipeline exit-status masking):
     - Successful repository metadata refresh (bounded lock wait).
-    - Deterministic upgrade candidate selection (reports UPDATE_NOT_AVAILABLE if none).
-    - Nonempty installed before/after versions and strict dpkg --compare-versions gt.
-    - Clean dpkg --audit and existing GRUB config.
+    - Successful `apt-get -s upgrade` simulation and deterministic candidate selection.
+    - Explicit `UPDATE_NOT_AVAILABLE` when no upgrade candidate exists.
+    - Nonempty installed before/after versions and strict `dpkg --compare-versions gt`.
+    - Successful `dpkg --audit` with empty output and existing GRUB config.
     """
     return (
         "export DEBIAN_FRONTEND=noninteractive; "
@@ -396,8 +409,10 @@ def build_apt_update_check_script(grub_cfg_path: str = "/boot/grub/grub.cfg") ->
         "pkg_name=\"\"; pkg_before=\"\"; pkg_after=\"\"; upd_status=\"\"; upd_rc=1; "
         "if [ \"$upd_ok\" -ne 1 ]; then "
         "  upd_status=REPO_REFRESH_FAILED; "
+        "elif ! sim_out=$(apt-get -s upgrade); then "
+        "  upd_status=SIMULATION_FAILED; "
         "else "
-        "  pkg_name=$(apt-get -s upgrade | awk '/^Inst /{print $2; exit}'); "
+        "  pkg_name=$(printf '%s\\n' \"$sim_out\" | awk '/^Inst /{print $2; exit}'); "
         "  if [ -z \"$pkg_name\" ]; then "
         "    upd_status=UPDATE_NOT_AVAILABLE; "
         "  else "
@@ -406,11 +421,14 @@ def build_apt_update_check_script(grub_cfg_path: str = "/boot/grub/grub.cfg") ->
         "      upd_status=PACKAGE_NOT_INSTALLED; "
         "    elif ! apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::='--force-confold' install --only-upgrade \"$pkg_name\"; then "
         "      upd_status=UPGRADE_COMMAND_FAILED; "
+        "    elif ! audit_out=$(dpkg --audit); then "
+        "      upd_status=DPKG_AUDIT_FAILED; "
+        "    elif [ -n \"$audit_out\" ]; then "
+        "      upd_status=DPKG_AUDIT_DIRTY; "
         "    else "
         "      pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || true); "
         "      if [ -n \"$pkg_before\" ] && [ -n \"$pkg_after\" ] "
         "         && dpkg --compare-versions \"$pkg_after\" gt \"$pkg_before\" "
-        "         && [ \"$(dpkg --audit | wc -l)\" -eq 0 ] "
         f"         && [ -f \"{grub_cfg_path}\" ]; then "
         "        upd_status=UPDATED; upd_rc=0; "
         "      else "

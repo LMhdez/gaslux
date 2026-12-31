@@ -931,44 +931,122 @@ class PopOsExecutionPathTests(unittest.TestCase):
         repo_err = _run_case(update_rc=100)
         self.assertEqual((repo_err["RC"], repo_err["STATUS"]), ("1", "REPO_REFRESH_FAILED"))
         self.assertEqual(_run_case(upgrade_rc=1)["RC"], "1")
+        dirty = _run_case(audit_out="broken pkg")
+        self.assertEqual((dirty["RC"], dirty["STATUS"]), ("1", "DPKG_AUDIT_DIRTY"))
         self.assertEqual(_run_case(grub_exists=False)["RC"], "1")
 
-    def test_enter_root_and_verify_uid0_behaviors(self) -> None:
+        # Masked pipeline regression: apt-get -s upgrade failing must yield SIMULATION_FAILED.
+        sim_fail = subprocess.run(
+            [
+                "bash", "-c",
+                "apt-get() { if [ \"$1\" = \"-s\" ]; then return 100; fi; return 0; }\n"
+                "sleep() { :; }\nseq() { echo 1; }\n"
+                + build_apt_update_check_script("/dev/null") + "\n",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertIn("GASLUX_RECEIPT_UPDATE_STATUS=SIMULATION_FAILED", sim_fail.stdout)
+        self.assertIn("GASLUX_RECEIPT_UPDATE_RC=1", sim_fail.stdout)
+
+        # Masked pipeline regression: dpkg --audit failing must yield DPKG_AUDIT_FAILED.
+        audit_fail = subprocess.run(
+            [
+                "bash", "-c",
+                "apt-get() { if [ \"$1\" = \"-s\" ]; then echo 'Inst curl [1] (2)'; fi; return 0; }\n"
+                "dpkg-query() { echo 1; }\n"
+                "dpkg() { if [ \"$1\" = \"--audit\" ]; then return 2; fi; return 0; }\n"
+                "sleep() { :; }\nseq() { echo 1; }\n"
+                + build_apt_update_check_script("/dev/null") + "\n",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertIn("GASLUX_RECEIPT_UPDATE_STATUS=DPKG_AUDIT_FAILED", audit_fail.stdout)
+        self.assertIn("GASLUX_RECEIPT_UPDATE_RC=1", audit_fail.stdout)
+
+    def test_enter_root_and_verify_uid0_real_serial_consoles(self) -> None:
+        """BIOS-781-12/14: test real Pop!_OS (_buf) and Nobara (buf) SerialConsole classes."""
+        import tempfile
+
         tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
         if tools_dir not in sys.path:
             sys.path.insert(0, tools_dir)
+        import gaslux_nobara_vm_lifecycle as nobara_lc
+        import gaslux_popos_vm_lifecycle as popos_lc
         from gaslux_bios_mbr_lab_common import enter_root_and_verify_uid0
 
-        class _FakeConsole:
-            def __init__(self, responses: list[bytes]) -> None:
-                self._responses = list(responses)
-                self._buf = b""
-                self.sent: list[str] = []
+        for label, cls in (("popos", popos_lc.SerialConsole), ("nobara", nobara_lc.SerialConsole)):
+            with self.subTest(console=label), tempfile.TemporaryDirectory() as td:
+                log = Path(td) / f"{label}.log"
+                # Real subprocess emulating fragmented passwordless sudo + UID 0 output.
+                c_ok = cls(
+                    [
+                        sys.executable, "-u", "-c",
+                        "import sys, time\n"
+                        "assert sys.stdin.readline().strip() == 'sudo -i'\n"
+                        "sys.stdout.write('ro'); sys.stdout.flush(); time.sleep(0.05)\n"
+                        "sys.stdout.write('ot@lab:~# '); sys.stdout.flush()\n"
+                        "cmd = sys.stdin.readline().strip()\n"
+                        "assert 'id -u' in cmd, cmd\n"
+                        "sys.stdout.write('\\nGASLUX_PRIV_UID_OK=0\\r\\n'); sys.stdout.flush()\n",
+                    ],
+                    log,
+                )
+                try:
+                    enter_root_and_verify_uid0(c_ok, "secret", timeout_s=5)
+                    self.assertEqual(c_ok.wait_exit(timeout_s=5), 0)
+                finally:
+                    c_ok.close()
 
-            def clear_buf(self) -> None:
-                self._buf = b""
+                # Real subprocess emulating wrong password auth failure.
+                c_fail = cls(
+                    [
+                        sys.executable, "-u", "-c",
+                        "import sys\n"
+                        "assert sys.stdin.readline().strip() == 'sudo -i'\n"
+                        "sys.stdout.write('[sudo] password for gaslux: '); sys.stdout.flush()\n"
+                        "_ = sys.stdin.readline()\n"
+                        "sys.stdout.write('\\nSorry, try again\\n'); sys.stdout.flush()\n",
+                    ],
+                    log,
+                )
+                try:
+                    with self.assertRaises(RuntimeError):
+                        enter_root_and_verify_uid0(c_fail, "badpass", timeout_s=5)
+                finally:
+                    c_fail.close()
 
-            def sendline(self, line: str) -> None:
-                self.sent.append(line)
+                # Real subprocess emulating prompt '#' with UID != 0 (must fail closed).
+                c_nonroot = cls(
+                    [
+                        sys.executable, "-u", "-c",
+                        "import sys\n"
+                        "assert sys.stdin.readline().strip() == 'sudo -i'\n"
+                        "sys.stdout.write('fake# '); sys.stdout.flush()\n"
+                        "_ = sys.stdin.readline()\n"
+                        "sys.stdout.write('\\nGASLUX_PRIV_UID_OK=1\\n'); sys.stdout.flush()\n",
+                    ],
+                    log,
+                )
+                try:
+                    with self.assertRaises(RuntimeError):
+                        enter_root_and_verify_uid0(c_nonroot, "secret", timeout_s=5)
+                finally:
+                    c_nonroot.close()
 
-            def read_until(self, patterns: list[bytes], timeout_s: int = 30) -> bytes:
-                self._buf = self._responses.pop(0)
-                return self._buf
+                # BIOS-781-14: nonzero exit and timeout must raise in wait_exit.
+                c_nz = cls([sys.executable, "-c", "import sys; sys.exit(3)"], log)
+                try:
+                    with self.assertRaises(RuntimeError):
+                        c_nz.wait_exit(timeout_s=5)
+                finally:
+                    c_nz.close()
 
-        # Case 1: password prompt -> sends password, checks UID 0 -> PASS.
-        c1 = _FakeConsole([b"[sudo] password for gaslux: ", b"root@lab:~# ", b"\nGASLUX_PRIV_UID=0\n"])
-        enter_root_and_verify_uid0(c1, "secret")
-        self.assertEqual(c1.sent, ["sudo -i", "secret", 'echo "GASLUX_PRIV_UID=$(id -u)"'])
-
-        # Case 2: passwordless/cached sudo -> never sends password into root shell -> PASS.
-        c2 = _FakeConsole([b"root@lab:~# ", b"\nGASLUX_PRIV_UID=0\n"])
-        enter_root_and_verify_uid0(c2, "secret")
-        self.assertEqual(c2.sent, ["sudo -i", 'echo "GASLUX_PRIV_UID=$(id -u)"'])
-
-        # Case 3: prompt shows '#' but UID is not 0 -> must fail closed.
-        c3 = _FakeConsole([b"fake# ", b"\nGASLUX_PRIV_UID=1000\n"])
-        with self.assertRaises(RuntimeError):
-            enter_root_and_verify_uid0(c3, "secret")
+                c_to = cls([sys.executable, "-c", "import time; time.sleep(10)"], log)
+                try:
+                    with self.assertRaises(RuntimeError):
+                        c_to.wait_exit(timeout_s=0.3)
+                finally:
+                    c_to.close()
 
 
 if __name__ == "__main__":

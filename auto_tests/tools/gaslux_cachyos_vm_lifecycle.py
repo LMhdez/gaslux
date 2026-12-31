@@ -212,10 +212,14 @@ class SerialConsole:
 
     def wait_exit(self, timeout_s: float = 120.0) -> int:
         try:
-            return self.proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
+            rc = self.proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired as exc:
             self.proc.kill()
-            return self.proc.wait(timeout=15)
+            self.proc.wait(timeout=15)
+            raise LifecycleError(f"Guest shutdown timed out after {timeout_s}s; process killed") from exc
+        if rc != 0:
+            raise LifecycleError(f"Guest shutdown exited with nonzero status rc={rc}")
+        return rc
 
     def close(self) -> None:
         try:
