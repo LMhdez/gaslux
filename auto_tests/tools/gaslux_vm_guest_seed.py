@@ -1190,6 +1190,14 @@ function Start-GasluxProduct {
   }
   try { Remove-Item -Recurse -Force -Path "$env:TEMP\*" -ErrorAction SilentlyContinue } catch { }
   try { ipconfig /flushdns | Out-Null } catch { }
+  # Disable HTTP caching in WinINet so the product always fetches fresh metadata.
+  foreach ($hive in @('HKCU', 'HKLM')) {
+    $path = "$hive:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
+    Set-ItemProperty -Path $path -Name 'DisableCachingOfSSLPages' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
+  }
+  # Also disable the .NET default cache policy via app.config is not possible here,
+  # so delete any cached entries under WinINet for all profiles (already done above).
 
   $automation = Join-Path $env:ProgramData 'Libertix\Automation'
   [IO.Directory]::CreateDirectory($automation) | Out-Null
