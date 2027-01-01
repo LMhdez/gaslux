@@ -86,7 +86,7 @@ namespace Libertix.Installation
             Timeout = Timeout.InfiniteTimeSpan
         };
 
-        static ReleaseMetadata()
+        static ReleaseMetadataClient()
         {
             SharedHttpClient.DefaultRequestHeaders.CacheControl =
                 new System.Net.Http.Headers.CacheControlHeaderValue
