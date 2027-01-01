@@ -153,7 +153,7 @@ namespace Libertix.Tests
                         {
                             var entries = await load();
                             Assert.IsTrue(entries.Count > 0);
-                            Assert.AreEqual(artifacts.MiniIso.Bios.Url, entries[0].IsoUrl);
+                            Assert.AreEqual(artifacts.MiniIso.Bios.Url + "?cb=" + artifacts.MiniIso.Bios.Sha256, entries[0].IsoUrl);
                             string artifactSource = legacy ? channel : channel + "/v2";
                             Assert.AreEqual(artifactSource + "/aria2-64.zip",
                                 entries[0].ArtifactFilepool.ResolveUrl("aria2-64.zip"));
