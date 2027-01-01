@@ -94,7 +94,6 @@ namespace Libertix.Installation
                     NoCache = true,
                     NoStore = true
                 };
-            SharedHttpClient.DefaultRequestHeaders.ConnectionClose = true;
         }
 
         public static async Task<ReleaseCheckResult> CheckAsync(

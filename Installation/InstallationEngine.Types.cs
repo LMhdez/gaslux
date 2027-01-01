@@ -61,7 +61,6 @@ namespace Libertix.Installation
                     NoCache = true,
                     NoStore = true
                 };
-            SharedHttpClient.DefaultRequestHeaders.ConnectionClose = true;
         }
 
         private const long MaximumLiveIsoBytes = 2L * 1024 * 1024 * 1024;

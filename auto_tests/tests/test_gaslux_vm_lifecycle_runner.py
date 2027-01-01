@@ -2566,6 +2566,11 @@ finally:
             ".pre_linux_checkpoint.transaction_id != null",
             ".guest_authentication.authenticated == true",
             ".product.verified == true",
+            ".installer_iso_provenance.verified == true",
+            ".installer_iso_provenance.authorized_source_commit == $expected_source_commit",
+            ".installer_iso_provenance.embedded_source_commit == $expected_source_commit",
+            ".installer_iso_provenance.plan_live_iso_sha256 == $expected_mini_iso_sha256",
+            ".product.installer_mini_iso_source_commit == $expected_source_commit",
             ".ssh_transport.fingerprint_pinned == true",
             ".ssh_transport.forward_owner_verified == true",
             ".run_id == $expected_run",
@@ -2748,10 +2753,15 @@ finally:
                                "source_authenticated": True,
                                "transaction_binding_report": {"checkpoint_verified": True}},
             guest_authentication={"authenticated": True},
-            installer_iso_provenance={"verified": True, "embedded_source_commit": sha},
+            installer_iso_provenance={
+                "verified": True, "authorized_source_commit": sha,
+                "embedded_source_commit": sha, "plan_live_iso_sha256": digest,
+                "installer_mini_iso_sha256": digest,
+            },
             product=dict(
                 baseline["product"], transaction_id=transaction, plan_geometry_verified=True,
                 windows_install_log_sha256=digest, controller_checkpoint_id="cut",
+                installer_mini_iso_sha256=digest, installer_mini_iso_source_commit=sha,
                 accepted_ack={}, accepted_ack_sha256=digest,
                 controller_checkpoint_ack={"accepted_product_ack": {"sha256": digest},
                                            "linux_media_authorized": True},
@@ -2773,6 +2783,17 @@ finally:
             ("later FULL checks still apply", dict(full, ssh_transport={
                 "fingerprint_pinned": True, "forward_owner_verified": False,
             }), False, 1),
+            ("provenance commit differs from signed metadata", dict(
+                full, installer_iso_provenance=dict(
+                    full["installer_iso_provenance"], embedded_source_commit="e" * 40,
+                )), False, 1),
+            ("provenance mini-ISO differs from signed metadata", dict(
+                full, installer_iso_provenance=dict(
+                    full["installer_iso_provenance"], plan_live_iso_sha256="f" * 64,
+                )), False, 1),
+            ("product mini-ISO differs from signed metadata", dict(
+                full, product=dict(full["product"], installer_mini_iso_sha256="f" * 64,
+                )), False, 1),
             ("baseline passes without FULL evidence", baseline, True, 0),
             ("baseline cannot satisfy FULL", baseline, False, 1),
             ("baseline missing its checkpoint", dict(baseline, pre_linux_checkpoint_verified=False), True, 1),
@@ -2782,6 +2803,8 @@ finally:
                     "$GASLUX_EXPECTED_RUN_ID": "123-1",
                     "$GASLUX_EXPECTED_CANDIDATE_HEAD": "",
                     "$GASLUX_EXPECTED_BASE_SHA": sha,
+                    "$GASLUX_EXPECTED_SOURCE_COMMIT": sha,
+                    "$GASLUX_EXPECTED_MINI_ISO_SHA256": digest,
                     "$BASELINE_ONLY": str(baseline_only).lower(),
                 }
                 result = subprocess.run(
