@@ -1171,6 +1171,18 @@ function Start-GasluxProduct {
   }
   Send-Serial "GASLUX_PRODUCT_EXE_SHA256=$productSha"
 
+  # Clear stale HTTP cache so the product fetches fresh release metadata.
+  foreach ($cacheRoot in @(
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\INetCache'),
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\INetCookies')
+  )) {
+    if (Test-Path -LiteralPath $cacheRoot) {
+      Get-ChildItem -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+  try { Remove-Item -Recurse -Force -Path "$env:TEMP\*" -ErrorAction SilentlyContinue } catch { }
+
   $automation = Join-Path $env:ProgramData 'Libertix\Automation'
   [IO.Directory]::CreateDirectory($automation) | Out-Null
   $configPath = Join-Path $automation 'gaslux-unattended.json'
