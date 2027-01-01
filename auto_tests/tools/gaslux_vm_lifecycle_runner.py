@@ -1969,6 +1969,19 @@ def _bcd_element_bytes(obj_node: dict[str, Any], element_id: str) -> bytes | Non
     return entry[1] if entry is not None else None
 
 
+def _bcd_object_type(obj_node: dict[str, Any]) -> int | None:
+    description = obj_node.get("children", {}).get("Description")
+    if not description:
+        return None
+    entry = description.get("values", {}).get("Type")
+    if not isinstance(entry, tuple) or len(entry) != 2:
+        return None
+    _value_type, data = entry
+    if not isinstance(data, bytes) or len(data) != 4:
+        return None
+    return int.from_bytes(data, "little")
+
+
 def verify_bcd_cleanup_diff(
     backup_tree: dict[str, Any],
     active_tree: dict[str, Any],
@@ -2016,25 +2029,61 @@ def verify_bcd_cleanup_diff(
 
     b_objs = backup_objects.get("children", {})
     a_objs = active_objects.get("children", {})
-    added_guids = sorted(set(a_objs) - set(b_objs))
-    if added_guids:
-        def _added_kind(guid: str) -> str:
-            obj = a_objs[guid]
-            desc = cleanup_mod.decode_utf16z(_bcd_element_bytes(obj, cleanup_mod.E_DESCRIPTION))
-            path = cleanup_mod.decode_utf16z(_bcd_element_bytes(obj, cleanup_mod.E_PATH))
-            if cleanup_mod.is_libertix_temporary_entry(desc, path):
-                return "temp"
+
+    def _added_kind_and_detail(guid: str) -> tuple[str, str]:
+        obj = a_objs[guid]
+        desc_raw = _bcd_element_bytes(obj, cleanup_mod.E_DESCRIPTION)
+        path_raw = _bcd_element_bytes(obj, cleanup_mod.E_PATH)
+        desc = cleanup_mod.decode_utf16z(desc_raw)
+        path = cleanup_mod.decode_utf16z(path_raw)
+        if cleanup_mod.is_libertix_temporary_entry(desc, path):
+            kind = "temp"
+        else:
             normalized_path = path.replace("/", "\\").casefold()
             if "libertix" in desc.casefold() or "\\efi\\libertix\\" in normalized_path:
-                return "libertix"
-            return "other"
-
-        kinds = sorted({_added_kind(guid) for guid in added_guids})
-        code_kind = kinds[0] if len(kinds) == 1 else "mixed"
-        raise HarnessError(
-            f"Unauthorized BCD objects added after cleanup: {added_guids}",
-            code=f"bcd_added_{code_kind}{min(len(added_guids), 9)}",
+                kind = "libertix"
+            else:
+                kind = "other"
+        elements = obj.get("children", {}).get("Elements")
+        elem_keys = elements.get("children", {}) if elements else {}
+        detail = (
+            f"e{1 if elements else 0}"
+            f"k{min(len(elem_keys), 9)}"
+            f"d{1 if desc_raw is not None else 0}"
+            f"p{1 if path_raw is not None else 0}"
+            f"t{1 if _bcd_object_type(obj) == 0x101FFFFF else 0}"
         )
+        return kind, detail
+
+    added_guids = sorted(set(a_objs) - set(b_objs))
+    sync_added_guid: str | None = None
+    if added_guids:
+        if len(added_guids) != 1:
+            kinds = sorted({_added_kind_and_detail(guid)[0] for guid in added_guids})
+            code_kind = kinds[0] if len(kinds) == 1 else "mixed"
+            raise HarnessError(
+                f"Unauthorized BCD objects added after cleanup: {added_guids}",
+                code=f"bcd_added_{code_kind}{min(len(added_guids), 9)}",
+            )
+        sync_added_guid = added_guids[0]
+        kind, detail = _added_kind_and_detail(sync_added_guid)
+        if kind == "temp":
+            raise HarnessError(
+                "A temporary Libertix entry was added back to BCD after cleanup",
+                code=f"bcd_added_temp1_{detail}",
+            )
+        obj_type = _bcd_object_type(a_objs[sync_added_guid])
+        if kind == "other" and obj_type != 0x101FFFFF:
+            raise HarnessError(
+                f"Unauthorized BCD object added after cleanup: {sync_added_guid}",
+                code=f"bcd_added_other1_{detail}",
+            )
+        managers = {guid.casefold() for guid in set(b_objs) & set(a_objs)}
+        if cleanup_mod.FWBOOTMGR.casefold() not in managers:
+            raise HarnessError(
+                "Added BCD firmware entry has no firmware boot manager",
+                code=f"bcd_sync_without_fwbootmgr_{detail}",
+            )
 
     removed_guids = sorted(set(b_objs) - set(a_objs))
     if not removed_guids:
@@ -2119,7 +2168,15 @@ def verify_bcd_cleanup_diff(
                 b_raw = _bcd_element_bytes(b_obj, elem_key)
                 current = cleanup_mod.decode_guid_list(b_raw)
                 expected = [g for g in current if g.casefold() not in removed_cf]
-                if not expected:
+                sync_display = (
+                    sync_added_guid is not None
+                    and label == "fwbootmgr"
+                    and elem_key == cleanup_mod.E_DISPLAYORDER
+                )
+                node_expected = (
+                    [sync_added_guid] + expected if sync_display else expected
+                )
+                if not node_expected:
                     if a_node is not None:
                         raise HarnessError(
                             f"BOOTMGR/Elements/{elem_key} should be absent after cleanup",
@@ -2149,8 +2206,15 @@ def verify_bcd_cleanup_diff(
                             code=f"bcd_{label}_element_{public_elem}_type",
                         )
                     actual_list = cleanup_mod.decode_guid_list(val_bytes)
-                    if actual_list != expected:
-                        expected_cf = {g.casefold() for g in expected}
+                    if sync_display:
+                        matches = (
+                            [g.casefold() for g in actual_list]
+                            == [g.casefold() for g in node_expected]
+                        )
+                    else:
+                        matches = actual_list == node_expected
+                    if not matches:
+                        expected_cf = {g.casefold() for g in node_expected}
                         actual_cf = {g.casefold() for g in actual_list}
                         if expected_cf < actual_cf:
                             suffix = f"extra{min(len(actual_cf - expected_cf), 9)}"
@@ -2160,6 +2224,16 @@ def verify_bcd_cleanup_diff(
                             suffix = "reordered"
                         else:
                             suffix = "mismatch"
+                        if sync_display:
+                            if sync_added_guid.casefold() not in actual_cf:
+                                suffix += "_nonew"
+                            elif (
+                                not actual_list
+                                or actual_list[0].casefold() != sync_added_guid.casefold()
+                            ):
+                                suffix += "_newpos"
+                            else:
+                                suffix += "_neworder"
                         raise HarnessError(
                             f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}",
                             code=f"bcd_{label}_element_{public_elem}_guidlist_{suffix}",

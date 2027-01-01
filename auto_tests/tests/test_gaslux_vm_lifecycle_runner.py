@@ -3918,10 +3918,31 @@ class BcdCleanupFwBootMgrTests(unittest.TestCase):
         active["children"]["Objects"]["children"]["{11111111-1111-1111-1111-111111111111}"] = {"values": {}, "children": {}}
         with self.assertRaisesRegex(runner.HarnessError, "added") as ctx:
             runner.verify_bcd_cleanup_diff(base, active)
-        self.assertEqual(ctx.exception.code, "bcd_added_other1")
-        self.assertEqual(runner.phase_error_code(ctx.exception), "bcd_added_other1")
+        self.assertEqual(ctx.exception.code, "bcd_added_other1_e0k0d0p0t0")
+        self.assertEqual(runner.phase_error_code(ctx.exception), "bcd_added_other1_e0k0d0p0t0")
 
-    def test_added_libertix_object_diagnostic_code(self):
+    def test_added_windows_firmware_sync_libertix_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        new_guid = "{11111111-1111-1111-1111-111111111111}"
+        active["children"]["Objects"]["children"][new_guid] = {
+            "values": {},
+            "children": {
+                "Description": {
+                    "values": {"Type": (4, (0x101FFFFF).to_bytes(4, "little"))},
+                    "children": {},
+                },
+                "Elements": {"values": {}, "children": {}},
+            },
+        }
+        fm_elems = active["children"]["Objects"]["children"][self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm_elems["24000001"]["values"]["Element"] = (
+            7, self._guid_list([new_guid, self.WIN_GUID])
+        )
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_added_libertix_without_firmware_displayorder_rejected(self):
         base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
         active = self._authorized_active_tree(base)
         active["children"]["Objects"]["children"]["{11111111-1111-1111-1111-111111111111}"] = {
@@ -3931,9 +3952,12 @@ class BcdCleanupFwBootMgrTests(unittest.TestCase):
                 "12000002": {"values": {"Element": (1, self._utf16z(r"\EFI\Libertix\shimx64.efi"))}, "children": {}},
             }}},
         }
-        with self.assertRaisesRegex(runner.HarnessError, "added") as ctx:
+        with self.assertRaisesRegex(runner.HarnessError, "GUID list") as ctx:
             runner.verify_bcd_cleanup_diff(base, active)
-        self.assertEqual(ctx.exception.code, "bcd_added_libertix1")
+        self.assertEqual(
+            ctx.exception.code,
+            "bcd_fwbootmgr_element_24000001_guidlist_missing1_nonew",
+        )
 
     def test_fwbootmgr_extra_guid_diagnostic_code(self):
         base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
