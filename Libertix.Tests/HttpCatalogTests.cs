@@ -30,7 +30,7 @@ namespace Libertix.Tests
             Assert.IsTrue(server.RequiresCatalogSignature);
             Assert.IsFalse(server.IsDevelopmentMode);
             string hash = new string('a', 64);
-            Assert.AreEqual("http://127.0.0.1:18080/files/" + hash + "/mint.iso",
+            Assert.AreEqual("http://127.0.0.1:18080/files/" + hash + "/mint.iso?cb=" + hash,
                 server.ResolveArtifactUrl("https://example.com/mint.iso", "mint.iso", hash));
             Assert.ThrowsException<ArgumentException>(() =>
                 official.WithLocalServer("https://127.0.0.1:18080"));
