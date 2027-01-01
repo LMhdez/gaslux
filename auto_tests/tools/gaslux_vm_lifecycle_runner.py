@@ -4862,6 +4862,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             distro_iso_sha256=iso_sha_verified,
             candidate_head=candidate_head,
             base_sha=base_sha,
+            expected_source_commit=expected_source_commit,
             product_report=product_report,
         )
         baseline_only = bool(getattr(args, "baseline_only", False))
@@ -5004,6 +5005,7 @@ def _extract_installer_iso_provenance(
     distro_iso_sha256: str | None,
     candidate_head: str | None,
     base_sha: str | None,
+    expected_source_commit: str | None = None,
     product_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bind actual Libertix mini-ISO provenance to the authenticated plan.
@@ -5052,7 +5054,8 @@ def _extract_installer_iso_provenance(
     )
 
     authorized_source_commit = (
-        (candidate_head or "").strip()
+        (expected_source_commit or "").strip()
+        or (candidate_head or "").strip()
         or (str(report.get("candidate_sha") or "").strip())
         or (base_sha or "").strip()
         or None
