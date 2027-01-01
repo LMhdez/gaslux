@@ -196,6 +196,47 @@ def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> N
     assert dev_catalog["artifacts"]["support"]["aria2Archive"]["url"] == "aria2-64.zip"
 
 
+def test_lifecycle_product_and_harness_select_the_same_stable_channel(tmp_path: Path) -> None:
+    """Regression: the lifecycle product must not keep the dev placeholder.
+
+    A product stamped dev_0000000 selects the dev channel and a stale dev
+    mini-ISO, while the harness verifies the signed main release metadata.
+    The product build must stamp release-config.json's mainRelease.version and
+    the harness must verify that same signed channel and version.
+    """
+    module = load_script("generate_release_metadata_channel", "generate-release-metadata.py")
+    config = module.load_config(REPO_ROOT / "release-config.json")
+    main_version = config["mainRelease"]["version"]
+    assert module.VERSION_PATTERN.fullmatch(main_version)
+    # ApplicationBuild maps a stable version to the main channel and only a
+    # dev_<sha7> version to the dev channel.
+    assert not main_version.startswith("dev_")
+
+    workflow = (REPO_ROOT / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml").read_text(
+        encoding="utf-8"
+    )
+    product = workflow.split("\n  product_candidate_build:\n", 1)[1].split(
+        "\n  full-installed-lifecycle:\n", 1
+    )[0]
+    stamp = product.split(
+        "      - name: Stamp the product with the published stable version\n", 1
+    )[1].split("      - name: Compile the Gaslux WPF installer at the candidate SHA\n", 1)[0]
+    assert "release-config.json" in stamp
+    assert "mainRelease.version" in stamp
+    assert main_version not in stamp
+    for assembly in ("Properties\\AssemblyInfo.cs", "Standalone\\AssemblyInfo.cs"):
+        assert assembly in stamp
+    # The manifest keeps the real candidate identity, not the release commit.
+    assert "candidate_sha = $env:CANDIDATE_SHA" in product
+
+    lifecycle = workflow.split("\n  full-installed-lifecycle:\n", 1)[1]
+    assert "expected_channel=main" in lifecycle
+    assert "releases.json" in lifecycle
+    assert "gaslux/${expected_channel}/v2/releases.json" in lifecycle
+    assert 'test "$verified_channel" = "$expected_channel"' in lifecycle
+    assert 'test "$verified_version" = "$stable_version"' in lifecycle
+
+
 def test_versioned_support_artifacts_match_the_shared_catalog() -> None:
     module = load_script("prepare_support_artifacts", "prepare-support-artifacts.py")
     catalog_path = REPO_ROOT / "Scripts/config/Libertix.Artifacts.json"

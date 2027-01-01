@@ -170,6 +170,26 @@ namespace Libertix.Tests
         }
 
         [TestMethod]
+        public void PublishedStableVersionFromReleaseConfigSelectsMainChannel()
+        {
+            string configPath = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "TestData", "release-config.json");
+            using (JsonDocument document = JsonDocument.Parse(File.ReadAllText(configPath)))
+            {
+                string version = document.RootElement
+                    .GetProperty("mainRelease").GetProperty("version").GetString();
+                Assert.IsFalse(string.IsNullOrWhiteSpace(version));
+                ApplicationBuild build = ApplicationBuild.Parse(version);
+                Assert.AreEqual("main", build.Channel);
+                Assert.IsTrue(build.RequiresPublishedVersionCheck);
+                Assert.IsFalse(build.AllowsDevelopmentFilepoolOverride);
+                Assert.AreEqual(
+                    "https://lmhdez.github.io/gaslux/main/v2/catalog.json",
+                    FilepoolConfig.ForBuild(build).CatalogUrl);
+            }
+        }
+
+        [TestMethod]
         public void RelativeArtifactUrlStaysOnConfiguredFilepool()
         {
             Assert.IsTrue(FilepoolConfig.TryCreate(

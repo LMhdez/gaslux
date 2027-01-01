@@ -674,6 +674,23 @@ jobs:
             throw 'Wrong candidate SHA selected for the product build'
           }
       - uses: microsoft/setup-msbuild@v2
+      - name: Stamp the product with the published stable version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = [string](Get-Content -Raw release-config.json | ConvertFrom-Json).mainRelease.version
+          if ($version -notmatch '^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?$') {
+            throw "release-config.json mainRelease.version is not a stable version: $version"
+          }
+          foreach ($file in @('Properties\AssemblyInfo.cs', 'Standalone\AssemblyInfo.cs')) {
+            $text = [IO.File]::ReadAllText($file)
+            $expected = 'AssemblyInformationalVersion("dev_0000000")'
+            if (-not $text.Contains($expected)) {
+              throw "Version placeholder missing in $file"
+            }
+            $updated = $text.Replace($expected, "AssemblyInformationalVersion(`"$version`")")
+            [IO.File]::WriteAllText($file, $updated)
+          }
       - name: Compile the Gaslux WPF installer at the candidate SHA
         shell: pwsh
         run: |
@@ -1076,6 +1093,17 @@ jobs:
           host_mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
           vm_mem_mb=$(( host_mem_mb >= 12000 ? 8192 : 4096 ))
           harness_sha=$(git rev-parse HEAD)
+          # Resolve the published stable version the product build stamps into
+          # the executable. ApplicationBuild maps a stable version to the main
+          # channel and only a dev_<sha7> version to the dev channel, so the
+          # product and the harness below resolve the same release channel.
+          stable_version=$(python3 -c 'import json; print(json.load(open("release-config.json"))["mainRelease"]["version"])')
+          test -n "$stable_version"
+          if [[ "$stable_version" == dev_* ]]; then
+            echo "release-config.json mainRelease.version is not a stable version: $stable_version" >&2
+            exit 1
+          fi
+          expected_channel=main
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             test -n "$PR_HEAD_SHA" && test -n "$PR_BASE_SHA"
             run_kind="pull_request_candidate"
@@ -1090,9 +1118,13 @@ jobs:
           # signed release metadata (no hardcoded SHAs).
           release_meta_dir="$WORKDIR/release-metadata"
           mkdir -p "$release_meta_dir"
-          curl -fsSL "https://LMhdez.github.io/gaslux/main/v2/releases.json" -o "$release_meta_dir/releases.json"
-          curl -fsSL "https://LMhdez.github.io/gaslux/main/v2/releases.json.sig" -o "$release_meta_dir/releases.json.sig"
+          curl -fsSL "https://LMhdez.github.io/gaslux/${expected_channel}/v2/releases.json" -o "$release_meta_dir/releases.json"
+          curl -fsSL "https://LMhdez.github.io/gaslux/${expected_channel}/v2/releases.json.sig" -o "$release_meta_dir/releases.json.sig"
           python3 iso-tools/sign-release-metadata.py --verify --public-key Scripts/config/Libertix.CatalogPublicKey.xml "$release_meta_dir/releases.json"
+          verified_channel=$(jq -er '.channel' "$release_meta_dir/releases.json")
+          test "$verified_channel" = "$expected_channel"
+          verified_version=$(jq -er '.latest.version' "$release_meta_dir/releases.json")
+          test "$verified_version" = "$stable_version"
           expected_source_commit=$(jq -er '.latest.commit | select(test("^[0-9a-f]{40}$"))' "$release_meta_dir/releases.json")
           test -n "$expected_source_commit"
           # Resolve the authorized mini-ISO SHA from signed metadata (firmware-aware).
@@ -1120,6 +1152,8 @@ jobs:
             echo "GASLUX_EXPECTED_RUN_ID=$run_id"
             echo "GASLUX_EXPECTED_CANDIDATE_HEAD=$candidate_head"
             echo "GASLUX_EXPECTED_BASE_SHA=$base_sha"
+            echo "GASLUX_EXPECTED_SOURCE_COMMIT=$expected_source_commit"
+            echo "GASLUX_EXPECTED_MINI_ISO_SHA256=$expected_mini_iso_sha256"
           } >> "$GITHUB_ENV"
           echo "Launching 6-phase lifecycle (run_kind=$run_kind run_id=$run_id harness_sha=$harness_sha base_sha=$base_sha vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb)"
           ROLE="$ROLE" FIRMWARE="$FIRMWARE" CANDIDATE_HEAD="$candidate_head" BASE_SHA="$base_sha" HARNESS_SHA="$harness_sha" RUN_KIND="$run_kind" RUN_ID="$run_id" python3 -I - <<'PY'
@@ -1433,6 +1467,8 @@ jobs:
           jq -e --arg expected_run "$GASLUX_EXPECTED_RUN_ID"
           --arg expected_candidate "$GASLUX_EXPECTED_CANDIDATE_HEAD"
           --arg expected_base "$GASLUX_EXPECTED_BASE_SHA"
+          --arg expected_source_commit "$GASLUX_EXPECTED_SOURCE_COMMIT"
+          --arg expected_mini_iso_sha256 "$GASLUX_EXPECTED_MINI_ISO_SHA256"
           --arg baseline_only "$BASELINE_ONLY" '
           if $baseline_only == "true" then
             .run_id == $expected_run
@@ -1471,7 +1507,12 @@ jobs:
           and .product.plan_geometry_verified == true
           and (.product.windows_install_log_sha256 | test("^[0-9a-f]{64}$"))
           and .installer_iso_provenance.verified == true
-          and .installer_iso_provenance.embedded_source_commit == (if $expected_candidate == "" then $expected_base else $expected_candidate end)
+          and .installer_iso_provenance.authorized_source_commit == $expected_source_commit
+          and .installer_iso_provenance.embedded_source_commit == $expected_source_commit
+          and .installer_iso_provenance.plan_live_iso_sha256 == $expected_mini_iso_sha256
+          and .installer_iso_provenance.installer_mini_iso_sha256 == $expected_mini_iso_sha256
+          and .product.installer_mini_iso_sha256 == $expected_mini_iso_sha256
+          and .product.installer_mini_iso_source_commit == $expected_source_commit
           and .product.ack_consumed == true
           and .product.product_exit_code == 0
           and .windows_plan_geometry_verified == true
