@@ -1086,6 +1086,24 @@ jobs:
             candidate_head=""
             base_sha="$harness_sha"
           fi
+          # Resolve the authorized installer source commit dynamically from
+          # signed release metadata (no hardcoded SHAs).
+          release_meta_dir="$WORKDIR/release-metadata"
+          mkdir -p "$release_meta_dir"
+          curl -fsSL "https://LMhdez.github.io/gaslux/main/v2/releases.json" -o "$release_meta_dir/releases.json"
+          curl -fsSL "https://LMhdez.github.io/gaslux/main/v2/releases.json.sig" -o "$release_meta_dir/releases.json.sig"
+          python3 iso-tools/sign-release-metadata.py --verify --public-key Scripts/config/Libertix.CatalogPublicKey.xml "$release_meta_dir/releases.json"
+          expected_source_commit=$(jq -er '.latest.commit | select(test("^[0-9a-f]{40}$"))' "$release_meta_dir/releases.json")
+          test -n "$expected_source_commit"
+          # Resolve the authorized mini-ISO SHA from signed metadata (firmware-aware).
+          if [[ "$FIRMWARE" == bios* ]]; then
+            expected_mini_iso_sha256=$(jq -er '.latest.miniIso.bios.sha256' "$release_meta_dir/releases.json")
+          else
+            expected_mini_iso_sha256=$(jq -er '.latest.miniIso.uefi.sha256' "$release_meta_dir/releases.json")
+          fi
+          test -n "$expected_mini_iso_sha256"
+          echo "Resolved expected installer source commit from signed metadata: $expected_source_commit"
+          echo "Resolved expected mini-ISO SHA from signed metadata: $expected_mini_iso_sha256"
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
           product_dir="$WORKDIR/product"
           unattended_password="Gaslux-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -1185,7 +1203,8 @@ jobs:
             --distro "$ROLE"
             --run-id "$run_id"
             --base-sha "$base_sha"
-            --expected-source-commit "74b204ec486a7858a8bc2770822e9e5b6a08796d"
+            --expected-source-commit "$expected_source_commit"
+            --expected-mini-iso-sha256 "$expected_mini_iso_sha256"
             --iso "$iso_img"
             --iso-sha256 "$ISO_SHA256"
             --seed-disk "$seed_disk"

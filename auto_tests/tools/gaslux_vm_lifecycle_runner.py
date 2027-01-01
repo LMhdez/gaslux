@@ -1755,6 +1755,7 @@ def verify_executed_product(
     expected_distro: str,
     expected_source_commit: str,
     expected_distro_iso_sha256: str,
+    expected_mini_iso_sha256: str = "",
     disk_size_bytes: int,
 ) -> dict[str, Any]:
     """Bind the in-guest product run to the plan and ledger read offline."""
@@ -1852,6 +1853,8 @@ def verify_executed_product(
         raise HarnessError("Windows installation media log is not bound to the transaction")
     if measurement["miniIsoSha256"] != live_iso_sha.lower():
         raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match plan")
+    if expected_mini_iso_sha256 and measurement["miniIsoSha256"] != expected_mini_iso_sha256:
+        raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match signed release metadata")
     import sys as _sys
     print(f"GASLUX_PROVENANCE_DEBUG: measurement.sourceCommit={measurement['sourceCommit']!r} expected={expected_source_commit!r} live_iso_sha={live_iso_sha!r} miniIsoSha256={measurement['miniIsoSha256']!r}", file=_sys.stderr, flush=True)
     if (
@@ -3399,6 +3402,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
     expected_source_commit = (
         args.expected_source_commit.strip().lower() if args.expected_source_commit else None
     )
+    expected_mini_iso_sha256 = (
+        args.expected_mini_iso_sha256.strip().lower() if args.expected_mini_iso_sha256 else None
+    )
     if candidate_head is not None and not SHA40_RE.fullmatch(candidate_head):
         raise HarnessError(f"Invalid --candidate-head SHA: {args.candidate_head!r}")
     if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
@@ -4362,6 +4368,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             expected_distro=args.distro,
                             expected_source_commit=expected_source_commit or candidate_head or base_sha or "",
                             expected_distro_iso_sha256=iso_sha_verified or "",
+                            expected_mini_iso_sha256=expected_mini_iso_sha256 or "",
                             disk_size_bytes=owned_chain.virtual_size,
                         )
                         product_provenance_pending = False
@@ -4862,6 +4869,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             distro_iso_sha256=iso_sha_verified,
             candidate_head=candidate_head,
             base_sha=base_sha,
+            expected_source_commit=expected_source_commit,
             product_report=product_report,
         )
         baseline_only = bool(getattr(args, "baseline_only", False))
@@ -5004,6 +5012,7 @@ def _extract_installer_iso_provenance(
     distro_iso_sha256: str | None,
     candidate_head: str | None,
     base_sha: str | None,
+    expected_source_commit: str | None = None,
     product_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bind actual Libertix mini-ISO provenance to the authenticated plan.
@@ -5052,7 +5061,8 @@ def _extract_installer_iso_provenance(
     )
 
     authorized_source_commit = (
-        (candidate_head or "").strip()
+        (expected_source_commit or "").strip()
+        or (candidate_head or "").strip()
         or (str(report.get("candidate_sha") or "").strip())
         or (base_sha or "").strip()
         or None
@@ -5136,6 +5146,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--candidate-head", help="Optional 40-hex exact candidate HEAD SHA to bind.")
     parser.add_argument("--base-sha", help="Optional 40-hex exact base branch SHA to bind.")
     parser.add_argument("--expected-source-commit", help="Optional 40-hex published release source commit for provenance verification.")
+    parser.add_argument("--expected-mini-iso-sha256", help="Optional 64-hex published mini-ISO SHA-256 for independent provenance verification.")
     parser.add_argument("--iso", help="Optional read-only distro ISO for install handoff.")
     parser.add_argument("--iso-sha256", help="Required 64-hex SHA-256 when --iso is provided.")
     parser.add_argument("--seed-disk", help="Optional read-only raw seed disk.")
