@@ -2087,10 +2087,27 @@ def verify_bcd_cleanup_diff(
 
     removed_guids = sorted(set(b_objs) - set(a_objs))
     if not removed_guids:
-        raise HarnessError(
-            "BCD changed without deleting any temporary Libertix entry",
-            code="bcd_no_removed_object",
-        )
+        def _has_temporary_entry(objs: dict[str, Any]) -> bool:
+            for obj in objs.values():
+                desc = cleanup_mod.decode_utf16z(
+                    _bcd_element_bytes(obj, cleanup_mod.E_DESCRIPTION)
+                )
+                path = cleanup_mod.decode_utf16z(
+                    _bcd_element_bytes(obj, cleanup_mod.E_PATH)
+                )
+                if cleanup_mod.is_libertix_temporary_entry(desc, path):
+                    return True
+            return False
+
+        if (
+            sync_added_guid is None
+            or _has_temporary_entry(b_objs)
+            or _has_temporary_entry(a_objs)
+        ):
+            raise HarnessError(
+                "BCD changed without deleting any temporary Libertix entry",
+                code="bcd_no_removed_object",
+            )
 
     for guid in removed_guids:
         obj = b_objs[guid]
@@ -2103,6 +2120,7 @@ def verify_bcd_cleanup_diff(
             )
 
     removed_cf = {guid.casefold() for guid in removed_guids}
+    known_object_cf = {guid.casefold() for guid in set(b_objs) | set(a_objs)}
     allowed_bootmgr_elements = {
         cleanup_mod.E_DISPLAYORDER,
         cleanup_mod.E_BOOTSEQUENCE,
@@ -2168,77 +2186,89 @@ def verify_bcd_cleanup_diff(
                 b_raw = _bcd_element_bytes(b_obj, elem_key)
                 current = cleanup_mod.decode_guid_list(b_raw)
                 expected = [g for g in current if g.casefold() not in removed_cf]
+                expected_variants = [expected]
+                if sync_added_guid is not None:
+                    filtered = [
+                        g for g in expected if g.casefold() in known_object_cf
+                    ]
+                    if filtered != expected:
+                        expected_variants.append(filtered)
                 sync_display = (
                     sync_added_guid is not None
                     and label == "fwbootmgr"
                     and elem_key == cleanup_mod.E_DISPLAYORDER
                 )
-                node_expected = (
-                    [sync_added_guid] + expected if sync_display else expected
+                candidate_lists = (
+                    [[sync_added_guid] + variant for variant in expected_variants]
+                    if sync_display else expected_variants
                 )
-                if not node_expected:
-                    if a_node is not None:
-                        raise HarnessError(
-                            f"BOOTMGR/Elements/{elem_key} should be absent after cleanup",
-                            code=f"bcd_{label}_element_{public_elem}_should_be_absent",
-                        )
-                else:
-                    if a_node is None:
-                        raise HarnessError(
-                            f"BOOTMGR/Elements/{elem_key} missing unexpectedly after cleanup",
-                            code=f"bcd_{label}_element_{public_elem}_missing",
-                        )
-                    if a_node.get("children"):
-                        raise HarnessError(
-                            f"Unexpected child keys in BOOTMGR/Elements/{elem_key}",
-                            code=f"bcd_{label}_element_{public_elem}_children",
-                        )
-                    a_vals = a_node.get("values", {})
-                    if set(a_vals) != {"Element"}:
-                        raise HarnessError(
-                            f"Unexpected values in BOOTMGR/Elements/{elem_key}",
-                            code=f"bcd_{label}_element_{public_elem}_value_shape",
-                        )
-                    val_type, val_bytes = a_vals["Element"]
-                    if val_type != 7:
-                        raise HarnessError(
-                            f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}",
-                            code=f"bcd_{label}_element_{public_elem}_type",
-                        )
-                    actual_list = cleanup_mod.decode_guid_list(val_bytes)
+                primary_expected = candidate_lists[0]
+                if a_node is None:
+                    if any(not candidate for candidate in candidate_lists):
+                        continue
+                    raise HarnessError(
+                        f"BOOTMGR/Elements/{elem_key} missing unexpectedly after cleanup",
+                        code=f"bcd_{label}_element_{public_elem}_missing",
+                    )
+                if all(not candidate for candidate in candidate_lists):
+                    raise HarnessError(
+                        f"BOOTMGR/Elements/{elem_key} should be absent after cleanup",
+                        code=f"bcd_{label}_element_{public_elem}_should_be_absent",
+                    )
+                if a_node.get("children"):
+                    raise HarnessError(
+                        f"Unexpected child keys in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_children",
+                    )
+                a_vals = a_node.get("values", {})
+                if set(a_vals) != {"Element"}:
+                    raise HarnessError(
+                        f"Unexpected values in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_value_shape",
+                    )
+                val_type, val_bytes = a_vals["Element"]
+                if val_type != 7:
+                    raise HarnessError(
+                        f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_type",
+                    )
+                actual_list = cleanup_mod.decode_guid_list(val_bytes)
+                actual_cf = [g.casefold() for g in actual_list]
+                matches = False
+                for candidate in candidate_lists:
                     if sync_display:
-                        matches = (
-                            [g.casefold() for g in actual_list]
-                            == [g.casefold() for g in node_expected]
-                        )
+                        if actual_cf == [g.casefold() for g in candidate]:
+                            matches = True
+                            break
+                    elif actual_list == candidate:
+                        matches = True
+                        break
+                if not matches:
+                    expected_cf = {g.casefold() for g in primary_expected}
+                    actual_set = set(actual_cf)
+                    if expected_cf < actual_set:
+                        suffix = f"extra{min(len(actual_set - expected_cf), 9)}"
+                    elif actual_set < expected_cf:
+                        suffix = f"missing{min(len(expected_cf - actual_set), 9)}"
+                    elif actual_set == expected_cf:
+                        suffix = "reordered"
                     else:
-                        matches = actual_list == node_expected
-                    if not matches:
-                        expected_cf = {g.casefold() for g in node_expected}
-                        actual_cf = {g.casefold() for g in actual_list}
-                        if expected_cf < actual_cf:
-                            suffix = f"extra{min(len(actual_cf - expected_cf), 9)}"
-                        elif actual_cf < expected_cf:
-                            suffix = f"missing{min(len(expected_cf - actual_cf), 9)}"
-                        elif actual_cf == expected_cf:
-                            suffix = "reordered"
+                        suffix = "mismatch"
+                    if sync_display:
+                        if sync_added_guid.casefold() not in actual_set:
+                            suffix += "_nonew"
+                        elif (
+                            not actual_list
+                            or actual_list[0].casefold() != sync_added_guid.casefold()
+                        ):
+                            suffix += "_newpos"
                         else:
-                            suffix = "mismatch"
-                        if sync_display:
-                            if sync_added_guid.casefold() not in actual_cf:
-                                suffix += "_nonew"
-                            elif (
-                                not actual_list
-                                or actual_list[0].casefold() != sync_added_guid.casefold()
-                            ):
-                                suffix += "_newpos"
-                            else:
-                                suffix += "_neworder"
-                        raise HarnessError(
-                            f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}",
-                            code=f"bcd_{label}_element_{public_elem}_guidlist_{suffix}",
-                        )
-                    if b_node is not None and b_node.get("children") != a_node.get("children"):
+                            suffix += "_neworder"
+                    raise HarnessError(
+                        f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_guidlist_{suffix}",
+                    )
+                if b_node is not None and b_node.get("children") != a_node.get("children"):
                         raise HarnessError(
                             f"Unexpected child key change in BOOTMGR/Elements/{elem_key}",
                             code=f"bcd_{label}_element_{public_elem}_child_changed",

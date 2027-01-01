@@ -3942,6 +3942,61 @@ class BcdCleanupFwBootMgrTests(unittest.TestCase):
         removed = runner.verify_bcd_cleanup_diff(base, active)
         self.assertEqual(removed, [self.TEMP_GUID])
 
+    def test_windows_firmware_sync_without_temp_bcd_object_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        del base["children"]["Objects"]["children"][self.TEMP_GUID]
+        import copy
+        active = copy.deepcopy(base)
+        new_guid = "{11111111-1111-1111-1111-111111111111}"
+        objs = active["children"]["Objects"]["children"]
+        objs[new_guid] = {
+            "values": {},
+            "children": {
+                "Description": {
+                    "values": {"Type": (4, (0x101FFFFF).to_bytes(4, "little"))},
+                    "children": {},
+                },
+                "Elements": {"values": {}, "children": {}},
+            },
+        }
+        bm = objs[self.BOOTMGR]["children"]["Elements"]["children"]
+        bm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+        if "24000002" in bm:
+            del bm["24000002"]
+        fm = objs[self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm["24000001"]["values"]["Element"] = (
+            7, self._guid_list([new_guid, self.WIN_GUID])
+        )
+        if "24000002" in fm:
+            del fm["24000002"]
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [])
+
+    def test_stale_temp_object_with_firmware_sync_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        new_guid = "{11111111-1111-1111-1111-111111111111}"
+        active["children"]["Objects"]["children"][new_guid] = {
+            "values": {},
+            "children": {
+                "Description": {
+                    "values": {"Type": (4, (0x101FFFFF).to_bytes(4, "little"))},
+                    "children": {},
+                },
+                "Elements": {"values": {}, "children": {}},
+            },
+        }
+        active["children"]["Objects"]["children"][self.TEMP_GUID] = (
+            base["children"]["Objects"]["children"][self.TEMP_GUID]
+        )
+        fm_elems = active["children"]["Objects"]["children"][self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm_elems["24000001"]["values"]["Element"] = (
+            7, self._guid_list([new_guid, self.WIN_GUID])
+        )
+        with self.assertRaisesRegex(runner.HarnessError, "without deleting") as ctx:
+            runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(ctx.exception.code, "bcd_no_removed_object")
+
     def test_added_libertix_without_firmware_displayorder_rejected(self):
         base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
         active = self._authorized_active_tree(base)
