@@ -110,6 +110,7 @@ def verify_pr_and_checks(cfg: dict, *, api=api_request) -> dict:
         if isinstance(r, dict)
         and r.get("name") == REQUIRED_CHECK_NAME
         and (r.get("app") or {}).get("id") == REQUIRED_CHECK_APP_ID
+        and r.get("conclusion") != "skipped"
     ]
     require(bool(matching), f"Missing {REQUIRED_CHECK_NAME} check run from App {REQUIRED_CHECK_APP_ID}")
     latest = max(matching, key=lambda r: (str(r.get("completed_at") or ""), int(r.get("id") or 0)))
