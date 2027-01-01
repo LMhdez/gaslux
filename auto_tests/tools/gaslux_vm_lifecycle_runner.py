@@ -4454,6 +4454,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     elif product_provenance_pending:
                         pre_linux_blocker = "product_provenance_failed"
                         missing.append(pre_linux_blocker)
+                        import sys as _sys
+                        print(f"GASLUX_PRODUCT_PROVENANCE_ERROR: {type(exc).__name__}: {exc}", file=_sys.stderr, flush=True)
                     else:
                         offline_error = f"{type(exc).__name__}: {exc}"
                         missing.append("offline_bcd")
