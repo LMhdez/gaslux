@@ -3396,10 +3396,15 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
 
     candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
     base_sha = args.base_sha.strip().lower() if args.base_sha else None
+    expected_source_commit = (
+        args.expected_source_commit.strip().lower() if args.expected_source_commit else None
+    )
     if candidate_head is not None and not SHA40_RE.fullmatch(candidate_head):
         raise HarnessError(f"Invalid --candidate-head SHA: {args.candidate_head!r}")
     if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
         raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
+    if expected_source_commit is not None and not SHA40_RE.fullmatch(expected_source_commit):
+        raise HarnessError(f"Invalid --expected-source-commit SHA: {args.expected_source_commit!r}")
 
     if backing_image and not args.dry_run:
         progress.advance("backing_hash", "media_arguments_checked")
@@ -4355,7 +4360,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             documents,
                             expected_exe_sha256=product_report["sha256"],
                             expected_distro=args.distro,
-                            expected_source_commit=candidate_head or base_sha or "",
+                            expected_source_commit=expected_source_commit or candidate_head or base_sha or "",
                             expected_distro_iso_sha256=iso_sha_verified or "",
                             disk_size_bytes=owned_chain.virtual_size,
                         )
@@ -5130,6 +5135,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--run-id", help="Optional unique run identifier bound into guest evidence.")
     parser.add_argument("--candidate-head", help="Optional 40-hex exact candidate HEAD SHA to bind.")
     parser.add_argument("--base-sha", help="Optional 40-hex exact base branch SHA to bind.")
+    parser.add_argument("--expected-source-commit", help="Optional 40-hex published release source commit for provenance verification.")
     parser.add_argument("--iso", help="Optional read-only distro ISO for install handoff.")
     parser.add_argument("--iso-sha256", help="Required 64-hex SHA-256 when --iso is provided.")
     parser.add_argument("--seed-disk", help="Optional read-only raw seed disk.")

@@ -1187,6 +1187,7 @@ jobs:
             --distro "$ROLE"
             --run-id "$run_id"
             --base-sha "$base_sha"
+            --expected-source-commit "74b204ec486a7858a8bc2770822e9e5b6a08796d"
             --iso "$iso_img"
             --iso-sha256 "$ISO_SHA256"
             --seed-disk "$seed_disk"
