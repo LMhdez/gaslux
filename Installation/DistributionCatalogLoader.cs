@@ -175,7 +175,7 @@ namespace Libertix.Installation
                 if (filepool.RequiresCatalogSignature)
                 {
                     using (var signatureResponse = await client.GetAsync(
-                        source.CatalogSignatureUrl + "?cb=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                        source.CatalogSignatureUrl + "?cb=" + Guid.NewGuid().ToString("N"),
                         HttpCompletionOption.ResponseHeadersRead,
                         timeoutCancellation.Token))
                     {
@@ -205,7 +205,7 @@ namespace Libertix.Installation
             CancellationToken cancellationToken)
         {
             using (var response = await client.GetAsync(
-                source.BaseUrl + "/" + name + "?cb=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                source.BaseUrl + "/" + name + "?cb=" + Guid.NewGuid().ToString("N"),
                 HttpCompletionOption.ResponseHeadersRead, cancellationToken))
             {
                 if (response.StatusCode != HttpStatusCode.NotFound || source.LegacyMetadataBaseUrl == null)
@@ -217,7 +217,7 @@ namespace Libertix.Installation
 
             var legacy = source.ForLegacyMetadata();
             using (var response = await client.GetAsync(
-                legacy.BaseUrl + "/" + name + "?cb=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                legacy.BaseUrl + "/" + name + "?cb=" + Guid.NewGuid().ToString("N"),
                 HttpCompletionOption.ResponseHeadersRead, cancellationToken))
             {
                 response.EnsureSuccessStatusCode();
