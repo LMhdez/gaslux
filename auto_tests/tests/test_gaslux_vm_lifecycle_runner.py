@@ -3916,5 +3916,35 @@ class BcdCleanupFwBootMgrTests(unittest.TestCase):
         base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
         active = self._authorized_active_tree(base)
         active["children"]["Objects"]["children"]["{11111111-1111-1111-1111-111111111111}"] = {"values": {}, "children": {}}
-        with self.assertRaisesRegex(runner.HarnessError, "added"):
+        with self.assertRaisesRegex(runner.HarnessError, "added") as ctx:
             runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(ctx.exception.code, "bcd_added_other1")
+        self.assertEqual(runner.phase_error_code(ctx.exception), "bcd_added_other1")
+
+    def test_added_libertix_object_diagnostic_code(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        active["children"]["Objects"]["children"]["{11111111-1111-1111-1111-111111111111}"] = {
+            "values": {},
+            "children": {"Elements": {"values": {}, "children": {
+                "12000004": {"values": {"Element": (1, self._utf16z("Libertix"))}, "children": {}},
+                "12000002": {"values": {"Element": (1, self._utf16z(r"\EFI\Libertix\shimx64.efi"))}, "children": {}},
+            }}},
+        }
+        with self.assertRaisesRegex(runner.HarnessError, "added") as ctx:
+            runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(ctx.exception.code, "bcd_added_libertix1")
+
+    def test_fwbootmgr_extra_guid_diagnostic_code(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        fm_elems = active["children"]["Objects"]["children"][self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm_elems["24000001"]["values"]["Element"] = (
+            7, self._guid_list([self.WIN_GUID, self.OTHER_GUID])
+        )
+        with self.assertRaisesRegex(runner.HarnessError, "GUID list") as ctx:
+            runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(
+            ctx.exception.code,
+            "bcd_fwbootmgr_element_24000001_guidlist_extra1",
+        )
