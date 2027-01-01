@@ -2001,17 +2001,23 @@ def test_unattended_warning_is_a_single_fail_safe_keyboard_dialog() -> None:
     assert "if acknowledgement_written:" in wizard
 
 
-def test_unattended_mode_requires_a_development_channel_or_filepool() -> None:
+def test_unattended_mode_requires_the_published_channel_or_explicit_development_filepool() -> None:
     app = read("App.xaml.cs")
-    guard = app.split("bool usesPublishedDevelopmentChannel", 1)[1].split(
-        "RuntimeOptions = options;", 1
+    build = read("Helpers/ApplicationBuild.cs")
+    guard = app.split("if (options.Unattended != null &&", 1)[1].split(
+        "if (options.ForceOfflineNtfsResize", 1
     )[0]
 
-    assert "Build.IsDevelopment" in guard
-    assert "Filepool.BaseUrl" in guard
-    assert "Build.MetadataBaseUrl" in guard
-    assert "!Filepool.IsDevelopmentMode" in guard
-    assert "requires a development build channel" in guard
+    assert "!Build.AllowsUnattendedFilepool(Filepool)" in guard
+    assert "approved published build channel" in guard
+
+    method = build.split("internal bool AllowsUnattendedFilepool(", 1)[1].split(
+        "public static ApplicationBuild Current", 1
+    )[0]
+    assert "filepool.IsDevelopmentMode" in method
+    assert "filepool.BaseUrl" in method
+    assert "MetadataBaseUrl" in method
+    assert "IsDevelopment || filepool.LocalDirectory == null" in method
 
 
 def test_forced_offline_ntfs_resize_is_explicit_and_development_only() -> None:

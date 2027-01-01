@@ -190,6 +190,32 @@ namespace Libertix.Tests
         }
 
         [TestMethod]
+        public void UnattendedModeAcceptsThePublishedReleaseChannelOnly()
+        {
+            ApplicationBuild stable = ApplicationBuild.Parse("0.5.1");
+            FilepoolConfig stableOfficial = FilepoolConfig.ForBuild(stable);
+            Assert.IsTrue(stable.AllowsUnattendedFilepool(stableOfficial));
+
+            ApplicationBuild development = ApplicationBuild.Parse("dev_a881918");
+            Assert.IsTrue(development.AllowsUnattendedFilepool(
+                FilepoolConfig.ForBuild(development)));
+
+            string directory = Path.Combine(
+                Path.GetTempPath(), "gaslux-filepool-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                Assert.IsFalse(stable.AllowsUnattendedFilepool(
+                    stableOfficial.WithLocalDirectory(
+                        directory, skipWebCatalogComparison: false)));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void RelativeArtifactUrlStaysOnConfiguredFilepool()
         {
             Assert.IsTrue(FilepoolConfig.TryCreate(

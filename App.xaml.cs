@@ -291,11 +291,10 @@ namespace Libertix
                     Build.MetadataBaseUrl,
                     StringComparison.OrdinalIgnoreCase);
             if (options.Unattended != null &&
-                !Filepool.IsDevelopmentMode &&
-                !usesPublishedDevelopmentChannel)
+                !Build.AllowsUnattendedFilepool(Filepool))
             {
                 RejectInvalidStartupOptions(
-                    "Unattended mode requires a development build channel or " +
+                    "Unattended mode requires an approved published build channel or " +
                     "an explicit development filepool URL.");
                 return false;
             }

@@ -36,6 +36,21 @@ namespace Libertix.Helpers
 
         public bool RequiresPublishedVersionCheck => !IsDevelopment;
 
+        internal bool AllowsUnattendedFilepool(FilepoolConfig filepool)
+        {
+            if (filepool == null)
+                throw new ArgumentNullException(nameof(filepool));
+            if (filepool.IsDevelopmentMode)
+                return true;
+            bool usesPublishedChannel = string.Equals(
+                filepool.BaseUrl,
+                MetadataBaseUrl,
+                StringComparison.OrdinalIgnoreCase);
+            if (!usesPublishedChannel)
+                return false;
+            return IsDevelopment || filepool.LocalDirectory == null;
+        }
+
         internal string LegacyMetadataBaseUrl => GitHubPagesBaseUrl + "/" + Channel;
 
         public string MetadataBaseUrl => LegacyMetadataBaseUrl + "/v2";
