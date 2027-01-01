@@ -1084,9 +1084,7 @@ jobs:
           else
             run_kind="dispatch_only"
             candidate_head=""
-            # The published 0.5.1 release embeds commit 74b204ec; use it as the
-            # authorized source commit instead of the moving main HEAD.
-            base_sha="74b204ec486a7858a8bc2770822e9e5b6a08796d"
+            base_sha="$harness_sha"
           fi
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
           product_dir="$WORKDIR/product"
