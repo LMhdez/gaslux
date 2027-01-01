@@ -3942,6 +3942,52 @@ class BcdCleanupFwBootMgrTests(unittest.TestCase):
         removed = runner.verify_bcd_cleanup_diff(base, active)
         self.assertEqual(removed, [self.TEMP_GUID])
 
+    def test_windows_firmware_sync_appended_after_existing_entry_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        new_guid = "{11111111-1111-1111-1111-111111111111}"
+        active["children"]["Objects"]["children"][new_guid] = {
+            "values": {},
+            "children": {
+                "Description": {
+                    "values": {"Type": (4, (0x101FFFFF).to_bytes(4, "little"))},
+                    "children": {},
+                },
+                "Elements": {"values": {}, "children": {}},
+            },
+        }
+        fm_elems = active["children"]["Objects"]["children"][self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm_elems["24000001"]["values"]["Element"] = (
+            7, self._guid_list([self.WIN_GUID, new_guid])
+        )
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_windows_firmware_sync_reordered_existing_entry_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=False, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        new_guid = "{11111111-1111-1111-1111-111111111111}"
+        active["children"]["Objects"]["children"][new_guid] = {
+            "values": {},
+            "children": {
+                "Description": {
+                    "values": {"Type": (4, (0x101FFFFF).to_bytes(4, "little"))},
+                    "children": {},
+                },
+                "Elements": {"values": {}, "children": {}},
+            },
+        }
+        fm_elems = active["children"]["Objects"]["children"][self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm_elems["24000001"]["values"]["Element"] = (
+            7, self._guid_list([new_guid, self.OTHER_GUID, self.WIN_GUID])
+        )
+        with self.assertRaisesRegex(runner.HarnessError, "GUID list") as ctx:
+            runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(
+            ctx.exception.code,
+            "bcd_fwbootmgr_element_24000001_guidlist_reordered_neworder",
+        )
+
     def test_windows_firmware_sync_without_temp_bcd_object_accepted(self):
         base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
         del base["children"]["Objects"]["children"][self.TEMP_GUID]

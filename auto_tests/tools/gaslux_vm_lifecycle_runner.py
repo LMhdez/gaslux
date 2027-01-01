@@ -2237,7 +2237,18 @@ def verify_bcd_cleanup_diff(
                 matches = False
                 for candidate in candidate_lists:
                     if sync_display:
-                        if actual_cf == [g.casefold() for g in candidate]:
+                        new_cf = sync_added_guid.casefold()
+                        if actual_cf.count(new_cf) != 1:
+                            continue
+                        actual_without_new = [
+                            g for g in actual_cf if g != new_cf
+                        ]
+                        candidate_without_new = [
+                            g.casefold()
+                            for g in candidate
+                            if g.casefold() != new_cf
+                        ]
+                        if actual_without_new == candidate_without_new:
                             matches = True
                             break
                     elif actual_list == candidate:
