@@ -1171,6 +1171,26 @@ function Start-GasluxProduct {
   }
   Send-Serial "GASLUX_PRODUCT_EXE_SHA256=$productSha"
 
+  # Clear stale HTTP cache so the product fetches fresh release metadata.
+  # Cover every profile, including SYSTEM, since the host may run as any user.
+  $cacheRoots = @()
+  foreach ($profileDir in @(Get-ChildItem -LiteralPath 'C:\Users' -Directory -ErrorAction SilentlyContinue)) {
+    $cacheRoots += (Join-Path $profileDir.FullName 'AppData\Local\Microsoft\Windows\INetCache')
+    $cacheRoots += (Join-Path $profileDir.FullName 'AppData\Local\Microsoft\Windows\INetCookies')
+  }
+  $cacheRoots += (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\INetCache')
+  $cacheRoots += (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\INetCookies')
+  $cacheRoots += 'C:\Windows\System32\config\systemprofile\AppData\Local\Microsoft\Windows\INetCache'
+  $cacheRoots += 'C:\Windows\System32\config\systemprofile\AppData\Local\Microsoft\Windows\INetCookies'
+  foreach ($cacheRoot in ($cacheRoots | Select-Object -Unique)) {
+    if (Test-Path -LiteralPath $cacheRoot) {
+      Get-ChildItem -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+  try { Remove-Item -Recurse -Force -Path "$env:TEMP\*" -ErrorAction SilentlyContinue } catch { }
+  try { ipconfig /flushdns | Out-Null } catch { }
+
   $automation = Join-Path $env:ProgramData 'Libertix\Automation'
   [IO.Directory]::CreateDirectory($automation) | Out-Null
   $configPath = Join-Path $automation 'gaslux-unattended.json'
