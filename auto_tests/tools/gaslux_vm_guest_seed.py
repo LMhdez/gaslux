@@ -1199,7 +1199,7 @@ function Start-GasluxProduct {
   # Delete any cached ISO files from previous product runs so the product
   # always downloads the published version instead of reusing a stale copy.
   $seedRoot = Get-SeedDriveRoot
-  foreach ($cachedName in @('libertix-installer-bios.iso', 'libertix-installer-uefi.iso', 'bios-live.iso')) {
+  foreach ($cachedName in @('libertix-installer-bios.iso', 'libertix-installer-uefi.iso', 'gaslux-installer-bios.iso', 'gaslux-installer-uefi.iso', 'bios-live.iso')) {
     $cachedPath = Join-Path $seedRoot $cachedName
     if (Test-Path -LiteralPath $cachedPath) {
       Remove-Item -LiteralPath $cachedPath -Force -ErrorAction SilentlyContinue
