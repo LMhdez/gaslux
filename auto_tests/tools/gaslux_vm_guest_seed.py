@@ -2716,3 +2716,4 @@ def write_guest_seed_bundle(
     manifest_path = output_dir / "seed-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
+# trigger
