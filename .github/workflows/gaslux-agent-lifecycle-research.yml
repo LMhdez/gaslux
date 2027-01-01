@@ -1095,7 +1095,15 @@ jobs:
           python3 iso-tools/sign-release-metadata.py --verify --public-key Scripts/config/Libertix.CatalogPublicKey.xml "$release_meta_dir/releases.json"
           expected_source_commit=$(jq -er '.latest.commit | select(test("^[0-9a-f]{40}$"))' "$release_meta_dir/releases.json")
           test -n "$expected_source_commit"
+          # Resolve the authorized mini-ISO SHA from signed metadata (firmware-aware).
+          if [[ "$FIRMWARE" == bios* ]]; then
+            expected_mini_iso_sha256=$(jq -er '.latest.miniIso.bios.sha256' "$release_meta_dir/releases.json")
+          else
+            expected_mini_iso_sha256=$(jq -er '.latest.miniIso.uefi.sha256' "$release_meta_dir/releases.json")
+          fi
+          test -n "$expected_mini_iso_sha256"
           echo "Resolved expected installer source commit from signed metadata: $expected_source_commit"
+          echo "Resolved expected mini-ISO SHA from signed metadata: $expected_mini_iso_sha256"
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
           product_dir="$WORKDIR/product"
           unattended_password="Gaslux-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -1196,6 +1204,7 @@ jobs:
             --run-id "$run_id"
             --base-sha "$base_sha"
             --expected-source-commit "$expected_source_commit"
+            --expected-mini-iso-sha256 "$expected_mini_iso_sha256"
             --iso "$iso_img"
             --iso-sha256 "$ISO_SHA256"
             --seed-disk "$seed_disk"
