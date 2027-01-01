@@ -1184,9 +1184,9 @@ function Start-GasluxProduct {
   $cacheRoots += 'C:\Windows\System32\config\systemprofile\AppData\Local\Microsoft\Windows\INetCookies'
   foreach ($cacheRoot in ($cacheRoots | Select-Object -Unique)) {
     if (Test-Path -LiteralPath $cacheRoot) {
-      Get-ChildItem -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue |
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
+    New-Item -ItemType Directory -Path $cacheRoot -Force -ErrorAction SilentlyContinue | Out-Null
   }
   try { Remove-Item -Recurse -Force -Path "$env:TEMP\*" -ErrorAction SilentlyContinue } catch { }
   try { ipconfig /flushdns | Out-Null } catch { }
