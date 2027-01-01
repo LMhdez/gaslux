@@ -82,7 +82,6 @@ namespace Libertix
                 System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
             System.Net.HttpWebRequest.DefaultCachePolicy = new System.Net.Cache.HttpRequestCachePolicy(
                 System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
-            System.Net.ServicePointManager.DefaultConnectionLimit = 1;
             ApplicationLogger.Initialize();
             if (permissionChoices.ContainsValue(false))
             {
