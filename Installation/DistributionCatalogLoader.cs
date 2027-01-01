@@ -29,6 +29,16 @@ namespace Libertix.Installation
             Timeout = Timeout.InfiniteTimeSpan
         };
 
+        static DistributionCatalogLoader()
+        {
+            SharedHttpClient.DefaultRequestHeaders.CacheControl =
+                new System.Net.Http.Headers.CacheControlHeaderValue
+                {
+                    NoCache = true,
+                    NoStore = true
+                };
+        }
+
         public static Task<IReadOnlyList<DistroInfo>> LoadAsync(FilepoolConfig filepool) =>
             LoadAsync(filepool, SharedHttpClient, DistributionCatalogTrust.VerifyWithApplicationKey);
 

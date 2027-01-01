@@ -86,6 +86,16 @@ namespace Libertix.Installation
             Timeout = Timeout.InfiniteTimeSpan
         };
 
+        static ReleaseMetadata()
+        {
+            SharedHttpClient.DefaultRequestHeaders.CacheControl =
+                new System.Net.Http.Headers.CacheControlHeaderValue
+                {
+                    NoCache = true,
+                    NoStore = true
+                };
+        }
+
         public static async Task<ReleaseCheckResult> CheckAsync(
             ApplicationBuild build,
             FilepoolConfig filepool)

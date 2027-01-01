@@ -53,6 +53,16 @@ namespace Libertix.Installation
             Timeout = System.Threading.Timeout.InfiniteTimeSpan
         };
 
+        static InstallationEngine()
+        {
+            SharedHttpClient.DefaultRequestHeaders.CacheControl =
+                new System.Net.Http.Headers.CacheControlHeaderValue
+                {
+                    NoCache = true,
+                    NoStore = true
+                };
+        }
+
         private const long MaximumLiveIsoBytes = 2L * 1024 * 1024 * 1024;
         private const long MaximumInstallerIsoBytes = 8L * 1024 * 1024 * 1024;
         private const long MaximumSupportArtifactBytes = 512L * 1024 * 1024;
