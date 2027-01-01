@@ -132,17 +132,18 @@ namespace Libertix.Tests
                     var requests = new List<string>();
                     using (var client = new HttpClient(new ScriptedResponses(url =>
                     {
-                        requests.Add(url);
-                        if (url == preferred && legacy)
+                        string path = url.Split('?')[0];
+                        requests.Add(path);
+                        if (path == preferred && legacy)
                             return new HttpResponseMessage(HttpStatusCode.NotFound);
-                        if (url == preferred && scenario == "server-error")
+                        if (path == preferred && scenario == "server-error")
                             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
-                        if (url == selected + ".sig" && scenario == "missing-signature")
+                        if (path == selected + ".sig" && scenario == "missing-signature")
                             return new HttpResponseMessage(HttpStatusCode.NotFound);
-                        Assert.IsTrue(url == selected || url == selected + ".sig", url);
+                        Assert.IsTrue(path == selected || path == selected + ".sig", url);
                         return new HttpResponseMessage(HttpStatusCode.OK)
                         {
-                            Content = url == selected ? (HttpContent)new ByteArrayContent(bytes) : new StringContent(signature)
+                            Content = path == selected ? (HttpContent)new ByteArrayContent(bytes) : new StringContent(signature)
                         };
                     })))
                     {
@@ -200,7 +201,8 @@ namespace Libertix.Tests
             {
                 ++Requests;
                 const string expected = "https://lmhdez.github.io/gaslux/dev/v2/catalog.json";
-                Assert.AreEqual(Requests == 1 ? expected : expected + ".sig", request.RequestUri.AbsoluteUri);
+                string actualUrl = request.RequestUri.AbsoluteUri.Split('?')[0];
+                Assert.AreEqual(Requests == 1 ? expected : expected + ".sig", actualUrl);
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = Requests == 1 ? (HttpContent)new ByteArrayContent(manifest) : new StringContent(signature)
