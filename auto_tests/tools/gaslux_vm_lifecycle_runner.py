@@ -1852,6 +1852,8 @@ def verify_executed_product(
         raise HarnessError("Windows installation media log is not bound to the transaction")
     if measurement["miniIsoSha256"] != live_iso_sha.lower():
         raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match plan")
+    import sys as _sys
+    print(f"GASLUX_PROVENANCE_DEBUG: measurement.sourceCommit={measurement['sourceCommit']!r} expected={expected_source_commit!r} live_iso_sha={live_iso_sha!r} miniIsoSha256={measurement['miniIsoSha256']!r}", file=_sys.stderr, flush=True)
     if (
         not re.fullmatch(r"[0-9a-f]{40}", expected_source_commit)
         or measurement["sourceCommit"] != expected_source_commit
