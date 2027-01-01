@@ -37,6 +37,7 @@ namespace Libertix.Installation
                     NoCache = true,
                     NoStore = true
                 };
+            SharedHttpClient.DefaultRequestHeaders.ConnectionClose = true;
         }
 
         public static Task<IReadOnlyList<DistroInfo>> LoadAsync(FilepoolConfig filepool) =>

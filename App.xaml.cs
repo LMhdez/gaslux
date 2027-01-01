@@ -80,6 +80,9 @@ namespace Libertix
             // Disable HTTP caching so release metadata is always fetched fresh.
             System.Net.WebRequest.DefaultCachePolicy = new System.Net.Cache.HttpRequestCachePolicy(
                 System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
+            System.Net.HttpWebRequest.DefaultCachePolicy = new System.Net.Cache.HttpRequestCachePolicy(
+                System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
+            System.Net.ServicePointManager.DefaultConnectionLimit = 1;
             ApplicationLogger.Initialize();
             if (permissionChoices.ContainsValue(false))
             {
