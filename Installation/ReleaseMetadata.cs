@@ -189,7 +189,7 @@ namespace Libertix.Installation
             CancellationToken cancellationToken)
         {
             using (HttpResponseMessage response = await SharedHttpClient.GetAsync(
-                url,
+                url + "?cb=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken))
             {
