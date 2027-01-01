@@ -63,8 +63,10 @@ namespace Libertix.Helpers
 
         public string ResolveArtifactUrl(string value, string fileName, string sha256)
         {
-            return LocalServer == null ? ResolveUrl(value) :
+            string url = LocalServer == null ? ResolveUrl(value) :
                 LocalServer + FilepoolProtocol.ArtifactPath(fileName, sha256);
+            // Append a cache-busting query so stale HTTP responses are never reused.
+            return url + (url.Contains("?") ? "&" : "?") + "cb=" + sha256;
         }
 
         public FilepoolConfig WithLocalDirectory(string path, bool skipWebCatalogComparison)
