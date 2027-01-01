@@ -77,6 +77,9 @@ namespace Libertix
                 }
                 return accepted;
             });
+            // Disable HTTP caching so release metadata is always fetched fresh.
+            System.Net.WebRequest.DefaultCachePolicy = new System.Net.Cache.HttpRequestCachePolicy(
+                System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
             ApplicationLogger.Initialize();
             if (permissionChoices.ContainsValue(false))
             {
