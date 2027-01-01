@@ -890,3 +890,115 @@ def test_stale_mini_iso_source_commit_fails_provenance(tmp_path: Path) -> None:
     assert result["full_commit_match"] is False
     assert result["matches_authorized_commit"] is False
     assert result["verified"] is False
+
+
+def test_harness_revision_newer_than_published_release_uses_signed_commit(tmp_path: Path) -> None:
+    """Regression: when harness HEAD is newer than the published release commit,
+    authorized_source_commit must be resolved from signed release metadata, not
+    from the harness (base) SHA.  This is the core fix from PR #809.
+    """
+    import sys
+
+    runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
+    spec = importlib.util.spec_from_file_location("lifecycle_runner_newer", runner_path)
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+
+    published_commit = "7" * 40  # published release commit
+    harness_sha = "c" * 40  # newer harness HEAD
+    mint_sha = "a" * 64
+    mini_sha = "b" * 64
+
+    import tempfile, os
+    fd, serial_path = tempfile.mkstemp()
+    os.close(fd)
+    with open(serial_path, "w") as f:
+        f.write(
+            f"LIBERTIX stage=140-install-bootloader build=20261231-000000-{published_commit[:7]} "
+            f"source_commit={published_commit}\n"
+        )
+
+    result = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "serial_log": serial_path}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=harness_sha,
+        expected_source_commit=published_commit,
+        product_report={
+            "installer_mini_iso_sha256": mini_sha,
+            "installer_mini_iso_source_commit": published_commit,
+            "windows_install_log_sha256": "1" * 64,
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            },
+        },
+    )
+
+    os.unlink(serial_path)
+
+    assert result["authorized_source_commit"] == published_commit
+    assert result["base_sha"] == harness_sha
+    assert result["embedded_source_commit"] == published_commit
+    assert result["full_commit_match"] is True
+    assert result["matches_authorized_commit"] is True
+    assert result["verified"] is True
+
+
+def test_subsequent_release_with_different_commit_verifies(tmp_path: Path) -> None:
+    """Regression: a subsequent release published with a different commit must
+    be handled correctly — authorized_source_commit follows the new commit.
+    """
+    import sys
+
+    runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
+    spec = importlib.util.spec_from_file_location("lifecycle_runner_subsequent", runner_path)
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+
+    new_commit = "d" * 40  # subsequent release commit (different from previous)
+    harness_sha = "c" * 40
+    mint_sha = "a" * 64
+    mini_sha = "b" * 64
+
+    import tempfile, os
+    fd, serial_path = tempfile.mkstemp()
+    os.close(fd)
+    with open(serial_path, "w") as f:
+        f.write(
+            f"LIBERTIX stage=140-install-bootloader build=20270101-000000-{new_commit[:7]} "
+            f"source_commit={new_commit}\n"
+        )
+
+    result = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "serial_log": serial_path}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=harness_sha,
+        expected_source_commit=new_commit,
+        product_report={
+            "installer_mini_iso_sha256": mini_sha,
+            "installer_mini_iso_source_commit": new_commit,
+            "windows_install_log_sha256": "1" * 64,
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            },
+        },
+    )
+
+    os.unlink(serial_path)
+
+    assert result["authorized_source_commit"] == new_commit
+    assert result["embedded_source_commit"] == new_commit
+    assert result["full_commit_match"] is True
+    assert result["matches_authorized_commit"] is True
+    assert result["verified"] is True
