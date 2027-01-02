@@ -4196,6 +4196,13 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                         pu_error = f"{type(exc).__name__}: {exc}"
                         pu_error_code = phase_error_code(exc)
+                        try:
+                            _tail = pu_log.read_text(encoding="utf-8", errors="replace")[-4000:]
+                            print("GASLUX_POST_UNINSTALL_SERIAL_TAIL_BEGIN", flush=True)
+                            print(_tail, flush=True)
+                            print("GASLUX_POST_UNINSTALL_SERIAL_TAIL_END", flush=True)
+                        except OSError:
+                            pass
                     finally:
                         if pu_console is not None:
                             pu_console.close()
