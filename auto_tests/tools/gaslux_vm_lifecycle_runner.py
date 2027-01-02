@@ -3344,9 +3344,12 @@ def _drive_linux_phase(
 
     if phase_name == "update_apply":
         update_cmd = _package_update_command(distro)
+        _normalized_update_cmd = update_cmd.rstrip()
+        if not _normalized_update_cmd.endswith(";"):
+            _normalized_update_cmd += ";"
         console.sendline(
             f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
-            f"{update_cmd}; "
+            f"{_normalized_update_cmd} "
             "printf 'GASLUX_%s=%s\\n' PKG_NAME \"${PKG_NAME:-" + _package_name(distro) + "}\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_BEFORE \"$PKG_BEFORE\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_AFTER \"$PKG_AFTER\"; "
