@@ -2134,9 +2134,26 @@ def verify_bcd_cleanup_diff(
         a_obj = a_objs[guid]
         if guid.casefold() not in manager_guids:
             if b_obj != a_obj:
+                token = guid.strip("{}").replace("-", "")[:8].lower()
+                detail = ""
+                if b_obj.get("values") != a_obj.get("values"):
+                    detail += "v"
+                b_children = set(b_obj.get("children", {}))
+                a_children = set(a_obj.get("children", {}))
+                if b_children != a_children:
+                    detail += "k"
+                else:
+                    differing = sum(
+                        1
+                        for key in b_children
+                        if b_obj.get("children", {}).get(key)
+                        != a_obj.get("children", {}).get(key)
+                    )
+                    if differing:
+                        detail += f"c{min(differing, 9)}"
                 raise HarnessError(
                     f"Unauthorized BCD modification in object {guid}",
-                    code="bcd_object_modified",
+                    code=f"bcd_object_modified_{token}{detail}",
                 )
             continue
 
