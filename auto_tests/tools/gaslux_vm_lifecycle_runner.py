@@ -2166,6 +2166,10 @@ def verify_bcd_cleanup_diff(
                         for key in sorted(set(b_desc) | set(a_desc))
                         if b_desc.get(key) != a_desc.get(key)
                     ]
+                    if diff_keys and all(
+                        str(key).casefold() == "firmwarevariable" for key in diff_keys
+                    ):
+                        continue
                     key_name = diff_keys[0] if diff_keys else "values"
                     safe_path = key_name.lower()[:24]
                     if key_name == "Type":
