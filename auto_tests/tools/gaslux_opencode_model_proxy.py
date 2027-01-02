@@ -9,13 +9,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import http.client
-from http.server import BaseHTTPRequestHandler
 import json
 import os
-from pathlib import Path
+import socket
 import socketserver
 import stat
+import threading
 import time
+from contextlib import contextmanager, nullcontext, suppress
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
 MODEL = "qwen3.5:9b"
 MAX_REQUEST = 512 * 1024
@@ -46,6 +49,29 @@ def unique_object(pairs):
 
 def reject_constant(_):
     raise ValueError("NON_JSON_CONSTANT")
+
+
+def request_component_bytes(body):
+    """Count canonical JSON bytes only; never retain message or tool contents."""
+    try:
+        row = json.loads(body)
+        sizes = dict.fromkeys(("system", "developer", "user", "assistant", "tool",
+                               "tools", "other", "total"), 0)
+        for message in row["messages"]:
+            role = message["role"]
+            if role not in ("system", "developer", "user", "assistant", "tool"):
+                return None
+            sizes[role] += len(json.dumps(message, ensure_ascii=True, allow_nan=False,
+                                          separators=(",", ":")).encode())
+        if "tools" in row:
+            sizes["tools"] = len(json.dumps(row["tools"], ensure_ascii=True, allow_nan=False,
+                                            separators=(",", ":")).encode())
+        sizes["total"] = len(body)
+        sizes["other"] = sizes["total"] - sum(sizes[key] for key in
+                                                ("system", "developer", "user", "assistant", "tool", "tools"))
+        return sizes if sizes["other"] >= 0 else None
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        return None
 
 
 def validate_request(raw, *, compact_tools=False, model=MODEL, tools=ALLOWED_TOOLS,
@@ -449,8 +475,10 @@ class ModelServer(socketserver.UnixStreamServer):
     # A serial server deliberately prevents parallel inference through this
     # capability. Requests and responses are never logged or retained.
     def __init__(self, path, handler, *, compact_tools=False, route=None, client_model=MODEL,
-                 tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT, checkpoint_gate=None):
+                 tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT, checkpoint_gate=None,
+                 component_metrics=False):
         self.checkpoint_gate = checkpoint_gate
+        self.component_metrics = component_metrics
         self.checkpoint_cancelled = 0
         self.calls = 0
         self.forwarded = 0
@@ -466,6 +494,7 @@ class ModelServer(socketserver.UnixStreamServer):
         self.denial_categories = {}
         self.inference_seconds = []
         self.request_bytes = []
+        self.request_components = []
         self.response_bytes = []
         self.output_limits = []
         self.token_usage = []
@@ -489,6 +518,78 @@ class ModelServer(socketserver.UnixStreamServer):
     def handle_error(self, request, client_address):
         # Do not emit request text, model output or host paths.
         self.record_denial("SERVER_TRANSPORT")
+
+
+def bound_local_response_read(response, deadline):
+    """Apply the remaining absolute deadline to the next local socket read."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("RESPONSE_DEADLINE")
+    if response.isclosed():
+        return
+    try:
+        # HTTPResponse may detach the connection after HTTP/1.0 headers.
+        response.fp.raw._sock.settimeout(remaining)
+    except (AttributeError, OSError):
+        raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
+
+
+@contextmanager
+def local_socket_deadline(sock, deadline):
+    """Interrupt a local socket operation even when bytes keep arriving."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("RESPONSE_DEADLINE")
+    expired = threading.Event()
+
+    def interrupt():
+        expired.set()
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(remaining, interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        try:
+            yield
+        except (OSError, http.client.HTTPException):
+            if expired.is_set():
+                raise TimeoutError("RESPONSE_DEADLINE") from None
+            raise
+        if expired.is_set() or time.monotonic() >= deadline:
+            raise TimeoutError("RESPONSE_DEADLINE")
+    finally:
+        timer.cancel()
+        timer.join()
+
+
+@contextmanager
+def local_body_deadline(response, deadline):
+    """Interrupt internal chunk/trailer reads even when bytes keep arriving."""
+    if response.isclosed():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("RESPONSE_DEADLINE")
+        yield
+        return
+    try:
+        sock = response.fp.raw._sock
+    except AttributeError:
+        raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
+    with local_socket_deadline(sock, deadline):
+        yield
+
+
+def local_response_headers(upstream, deadline):
+    response = None
+    try:
+        with local_socket_deadline(upstream.sock, deadline):
+            response = upstream.getresponse()
+        return response
+    except BaseException:
+        if response is not None:
+            response.close()
+        raise
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -555,6 +656,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, UnicodeError, RecursionError, OSError) as error:
             self.deny(category=fixed_category(error, REQUEST_FAILURES, "REQUEST_PARSE"))
             return
+        components_before = (request_component_bytes(body)
+                             if local and getattr(self.server, "component_metrics", False) else None)
         if self.server.retry_after:
             self.deny(422, "UPSTREAM_COOLDOWN")
             return
@@ -585,12 +688,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
         # Fixed destination, fixed path, no incoming headers/URLs/credentials.
         route = self.server.route
-        timeout = min(route.timeout if route else TIMEOUT, max(1, self.server.deadline - time.monotonic()))
         path = PATH
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                    "Connection": "close"}
         local = route is None or route.provider == "ollama"
-        upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout) if local else None
         if route:
             path = route.path
             try:
@@ -603,20 +704,51 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError, KeyError, RecursionError):
                 self.deny(422, "UPSTREAM_REQUEST_METADATA")
                 return
-        self.server.request_bytes.append(len(body))
-        self.server.output_limits.append(json.loads(body).get("max_tokens") if local else None)
+        began = time.monotonic()
+        remaining = self.server.deadline - began
+        if remaining <= 0:
+            self.deny(429, "CALL_OR_SESSION_BUDGET")
+            return
+        timeout = min(route.timeout if route else TIMEOUT, remaining)
+        deadline = min(self.server.deadline, began + timeout)
+        upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout) if local else None
+        request_size = len(body)
+        components_enabled = local and getattr(self.server, "component_metrics", False)
+        components = ({
+            "validated": components_before, "forwarded": request_component_bytes(body),
+        } if components_enabled else None)
+        output_limit = json.loads(body).get("max_tokens") if local else None
         response_size = 0
         usage = None
         receipt = {}
         started = False
-        began = time.monotonic()
+        forwarded = False
         stage = "UPSTREAM_REQUEST"
         try:
+            now = time.monotonic()
+            remaining = deadline - now
+            if remaining <= 0:
+                if now >= self.server.deadline:
+                    self.deny(429, "CALL_OR_SESSION_BUDGET")
+                else:
+                    self.deny(422 if route else 502, "UPSTREAM_REQUEST_TIMEOUT")
+                return
+            if local:
+                upstream.timeout = remaining
             self.server.forwarded += 1
+            forwarded = True
             if local:
                 upstream.request("POST", path, body=body, headers=headers)
             stage = "UPSTREAM_HEADERS"
-            with (upstream.getresponse() if local else route.open(body, headers, timeout)) as response:
+            if local:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("RESPONSE_DEADLINE")
+                if upstream.sock is None:
+                    raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE")
+                upstream.sock.settimeout(remaining)
+            with (local_response_headers(upstream, deadline) if local
+                  else route.open(body, headers, remaining)) as response:
                 if response.status != 200:
                     category = "UPSTREAM_HTTP_STATUS"
                     if route:
@@ -657,19 +789,21 @@ class Handler(BaseHTTPRequestHandler):
                 # must never be delivered as HTTP 200 or counted as completed.
                 stage = "UPSTREAM_BODY"
                 payload = bytearray()
-                deadline = min(self.server.deadline, began + timeout)
-                while True:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("RESPONSE_DEADLINE")
-                    data = response.read1(min(65536, MAX_RESPONSE + 1 - len(payload)))
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("RESPONSE_DEADLINE")
-                    if not data:
-                        break
-                    payload.extend(data)
-                    response_size = len(payload)
-                    if len(payload) > MAX_RESPONSE:
-                        raise ValueError("RESPONSE_LIMIT")
+                with local_body_deadline(response, deadline) if local else nullcontext():
+                    while True:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("RESPONSE_DEADLINE")
+                        if local:
+                            bound_local_response_read(response, deadline)
+                        data = response.read1(min(65536, MAX_RESPONSE + 1 - len(payload)))
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("RESPONSE_DEADLINE")
+                        if not data:
+                            break
+                        payload.extend(data)
+                        response_size = len(payload)
+                        if len(payload) > MAX_RESPONSE:
+                            raise ValueError("RESPONSE_LIMIT")
                 if declared is not None and len(payload) != int(declared):
                     raise ValueError("RESPONSE_TRUNCATED")
                 stage = "RESPONSE_VALIDATION"
@@ -703,10 +837,15 @@ class Handler(BaseHTTPRequestHandler):
                 # A truncated stream is a failed request, never synthetic success.
                 self.server.record_denial(category)
         finally:
-            self.server.inference_seconds.append(round(time.monotonic() - began, 2))
-            self.server.response_bytes.append(response_size)
-            self.server.token_usage.append(usage)
-            self.server.finish_reasons.append(receipt.get("finish_reason"))
+            if forwarded:
+                self.server.request_bytes.append(request_size)
+                if components_enabled:
+                    self.server.request_components.append(components)
+                self.server.output_limits.append(output_limit)
+                self.server.inference_seconds.append(round(time.monotonic() - began, 2))
+                self.server.response_bytes.append(response_size)
+                self.server.token_usage.append(usage)
+                self.server.finish_reasons.append(receipt.get("finish_reason"))
             if upstream is not None:
                 upstream.close()
 
