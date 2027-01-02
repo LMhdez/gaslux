@@ -1381,6 +1381,14 @@ jobs:
           else
             echo "no lifecycle receipt was written"
           fi
+      - name: Upload lifecycle run log on failure
+        if: failure() && steps.media.outputs.workdir != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-lifecycle-run-log-${{ matrix.role }}-${{ matrix.platform }}
+          path: ${{ steps.media.outputs.workdir }}/lifecycle-run.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Clean up disposable VM workspace
         if: always() && steps.media.outputs.workdir != ''
         env:
