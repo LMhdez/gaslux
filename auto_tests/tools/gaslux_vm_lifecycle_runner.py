@@ -4259,7 +4259,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     qmp_socket=apply_sock,
                     iso_path=None,
                     seed_disk=seed_disk,
-                    ssh_endpoint=ssh_endpoint,
+                    ssh_endpoint=None,
                     boot_from_cdrom=False,
                     snapshot=not persist_overlay,
                     serial_stdio=True,
