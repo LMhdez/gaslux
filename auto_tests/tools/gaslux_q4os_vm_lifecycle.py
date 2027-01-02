@@ -138,8 +138,14 @@ class SerialConsole:
                     self._log.flush()
                     self._buf.extend(chunk)
                     for pat in patterns:
-                        if pat in self._buf:
-                            return bytes(self._buf)
+                        if pat not in self._buf:
+                            continue
+                        if b"GASLUX_RECEIPT_" in pat and (pat.endswith(b"=0") or pat.endswith(b"=1")):
+                            idx = self._buf.find(pat)
+                            after = idx + len(pat)
+                            if after >= len(self._buf) or self._buf[after] not in (0x0D, 0x0A):
+                                continue
+                        return bytes(self._buf)
                 elif self.proc.poll() is not None:
                     break
             elif self.proc.poll() is not None:

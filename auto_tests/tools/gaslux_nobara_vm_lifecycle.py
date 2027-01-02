@@ -423,9 +423,13 @@ class SerialConsole:
         while time.monotonic() < deadline:
             for pat in patterns:
                 idx = self.buf.find(pat)
-                if idx != -1:
-                    end = idx + len(pat)
-                    return bytes(self.buf[idx:end])
+                if idx == -1:
+                    continue
+                end = idx + len(pat)
+                if b"GASLUX_RECEIPT_" in pat and (pat.endswith(b"=0") or pat.endswith(b"=1")):
+                    if end >= len(self.buf) or self.buf[end] not in (0x0D, 0x0A):
+                        continue
+                return bytes(self.buf[idx:end])
             rlist, _, _ = select.select([fd], [], [], 0.5)
             if rlist:
                 chunk = os.read(fd, 4096)
