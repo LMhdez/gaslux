@@ -435,6 +435,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=head,
+        expected_source_commit=head,
         product_report={
             "installer_mini_iso_sha256": mini_sha,
             "installer_mini_iso_source_commit": head,
@@ -578,6 +579,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=head,
+        expected_source_commit=head,
         product_report=verified_report,
     )
     assert e2e_transport["installer_mini_iso_sha256"] == mini_sha
@@ -911,6 +913,7 @@ def test_stale_mini_iso_source_commit_fails_provenance(tmp_path: Path) -> None:
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=authorized,
+        expected_source_commit=authorized,
         product_report={
             "installer_mini_iso_sha256": mini_sha,
             "installer_mini_iso_source_commit": stale_embedded,

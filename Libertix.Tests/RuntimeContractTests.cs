@@ -192,7 +192,11 @@ namespace Libertix.Tests
         [TestMethod]
         public void UnattendedModeAcceptsThePublishedReleaseChannelOnly()
         {
-            ApplicationBuild stable = ApplicationBuild.Parse("0.5.1");
+            string configPath = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "TestData", "release-config.json");
+            string stableVersion = JsonDocument.Parse(File.ReadAllText(configPath))
+                .RootElement.GetProperty("mainRelease").GetProperty("version").GetString();
+            ApplicationBuild stable = ApplicationBuild.Parse(stableVersion);
             FilepoolConfig stableOfficial = FilepoolConfig.ForBuild(stable);
             Assert.IsTrue(stable.AllowsUnattendedFilepool(stableOfficial));
 
