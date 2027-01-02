@@ -2158,14 +2158,25 @@ def verify_bcd_cleanup_diff(
                 path = _first_diff_path(b_obj, a_obj)
                 safe_path = path.replace("{", "").replace("}", "").replace("-", "").lower()[:24]
                 type_detail = ""
-                if safe_path.startswith("description"):
-                    b_type = _bcd_object_type(b_obj)
-                    a_type = _bcd_object_type(a_obj)
-                    safe_path = "type"
-                    type_detail = (
-                        f"_from{b_type if b_type is not None else 0:x}"
-                        f"_to{a_type if a_type is not None else 0:x}"
-                    )
+                if safe_path == "description_values":
+                    b_desc = b_obj.get("children", {}).get("Description", {}).get("values", {})
+                    a_desc = a_obj.get("children", {}).get("Description", {}).get("values", {})
+                    diff_keys = [
+                        key
+                        for key in sorted(set(b_desc) | set(a_desc))
+                        if b_desc.get(key) != a_desc.get(key)
+                    ]
+                    key_name = diff_keys[0] if diff_keys else "values"
+                    safe_path = key_name.lower()[:12]
+                    if key_name == "Type":
+                        b_type = _bcd_object_type(b_obj)
+                        a_type = _bcd_object_type(a_obj)
+                        type_detail = (
+                            f"_from{b_type if b_type is not None else 0:x}"
+                            f"_to{a_type if a_type is not None else 0:x}"
+                        )
+                    elif diff_keys:
+                        type_detail = f"_n{len(diff_keys)}"
                 raise HarnessError(
                     f"Unauthorized BCD modification in object {guid}: {path}",
                     code=f"bcd_object_modified_{token}_{safe_path}{type_detail}",
