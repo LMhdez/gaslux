@@ -1197,6 +1197,8 @@ jobs:
           mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/collect-windows-integrity.ps1 ::/collect-windows-integrity.ps1
           mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/collect-linux-evidence.sh ::/collect-linux-evidence.sh
           mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
+          mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/drive_installed_linux_uninstall.ps1 ::/drive_installed_linux_uninstall.ps1
+          mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/launch_libertix_elevated.ps1 ::/launch_libertix_elevated.ps1
           test "$(stat -c %s "$product_dir/GASLUX.exe")" -lt 12000000
           mcopy -i "$seed_disk@@$seed_offset_bytes" "$product_dir/GASLUX.exe" ::/GASLUX.exe
           mdir -i "$seed_disk@@$seed_offset_bytes" ::/ >/dev/null
