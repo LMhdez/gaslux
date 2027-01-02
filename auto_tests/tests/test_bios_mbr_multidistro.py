@@ -618,6 +618,61 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             self.assertEqual(r6.returncode, 0, msg=r6.stderr)
             self.assertIn("rc=1 mode= dir=", r6.stdout)
 
+    def test_restore_pre_grub_mbr_real_mbr_and_gap_path_does_not_leak_return_trap(self) -> None:
+        # BIOS-781-21: a RETURN trap set inside gaslux_restore_mbr_and_gap leaked to
+        # the caller. restore_pre_grub_mbr_best_effort then failed with
+        # "sector0_tmp: unbound variable" on return (Phase ROLLBACK RC=1) even after
+        # emitting ROLLBACK_STATUS=RESTORED. Run the real producer chain.
+        rb = LIVE_DIR / "libertix-rollback-common.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            disk = t / "disk-gap.img"
+            backup_dir = t / "gap-backup"
+            sector_size = 512
+            first_start = 64
+            orig_boot = b"B" * 440
+            nt_sig = b"\x12\x34\x56\x78"
+            nt_sig_hex = nt_sig.hex()
+            orig_res = b"\xaa\xbb"
+            orig_pt = b"P" * 64 + b"\x55\xaa"
+            orig_gap = bytes((i % 251) for i in range((first_start - 1) * sector_size))
+            part1 = b"W" * (4 * sector_size)
+            disk.write_bytes(orig_boot + nt_sig + orig_res + orig_pt + orig_gap + part1)
+            run_id = "0123456789abcdef0123456789abcdef"
+            prep = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_backup_mbr_and_gap '{disk}' '{backup_dir}' '{nt_sig_hex}' '{first_start}' '{sector_size}' '{run_id}'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(prep.returncode, 0, msg=prep.stderr)
+            mutated = b"G" * 440 + nt_sig + b"\xcc\xdd" + b"Q" * 64 + b"\x55\xaa" + b"\xff" * ((first_start - 1) * sector_size) + b"Z" * (4 * sector_size)
+            disk.write_bytes(mutated)
+            script = (
+                f"set -Eeuo pipefail; source '{rb}'; "
+                f"LIBERTIX_FIRMWARE_MODE=bios; WINDOWS_DISK='{disk}'; DISK='{disk}'; "
+                f"RECOVERY_RUN_ID='{run_id}'; BOOTLOADER_WRITE_STARTED=true; "
+                "load_bios_mbr_backup_for_rollback() { "
+                f"MBR_BACKUP_MODE=mbr-and-gap; MBR_GAP_BACKUP_DIR='{backup_dir}'; return 0; }}; "
+                "run_rollback() { restore_pre_grub_mbr_best_effort; }; "
+                "run_rollback; echo CALLER_RETURNED_RC=$?"
+            )
+            res = subprocess.run(
+                ["bash", "-c", script], capture_output=True, text=True, check=False
+            )
+            combined = res.stdout + "\n" + res.stderr
+            self.assertEqual(res.returncode, 0, msg=combined)
+            self.assertNotIn("unbound variable", combined)
+            self.assertIn("ROLLBACK_STATUS=RESTORED mode=mbr-and-gap", res.stdout)
+            self.assertIn("CALLER_RETURNED_RC=0", res.stdout)
+            after = disk.read_bytes()
+            self.assertEqual(after[:440], orig_boot)
+            self.assertEqual(after[440:444], nt_sig)
+            self.assertEqual(after[512:first_start * sector_size], orig_gap)
+            self.assertEqual(after[first_start * sector_size:], b"Z" * (4 * sector_size))
+
     def test_cachyos_bios_harness_streams_mbr_and_builds_canonical_state(self) -> None:
         tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
         if tools_dir not in sys.path:

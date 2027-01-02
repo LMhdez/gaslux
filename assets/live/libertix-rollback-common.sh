@@ -301,10 +301,16 @@ gaslux_restore_mbr_and_gap() {
     #    the single authoritative function, then restore sectors 1..meta_start-1.
     local sector0_tmp sector0_sha
     sector0_tmp="$(mktemp)" || return 1
-    trap 'rm -f -- "$sector0_tmp"' RETURN
-    dd if="$gap_bin" of="$sector0_tmp" bs=512 count=1 iflag=fullblock status=none || return 1
-    sector0_sha="$(sha256sum -- "$sector0_tmp" | awk '{print $1}')" || return 1
-    gaslux_restore_mbr_bootcode_440 "$target_disk" "$sector0_tmp" "$sector0_sha" || return 1
+    if ! dd if="$gap_bin" of="$sector0_tmp" bs=512 count=1 iflag=fullblock status=none; then
+        rm -f -- "$sector0_tmp"
+        return 1
+    fi
+    if ! sector0_sha="$(sha256sum -- "$sector0_tmp" | awk '{print $1}')" \
+        || ! gaslux_restore_mbr_bootcode_440 "$target_disk" "$sector0_tmp" "$sector0_sha"; then
+        rm -f -- "$sector0_tmp"
+        return 1
+    fi
+    rm -f -- "$sector0_tmp"
 
     gap_sectors=$((meta_start - 1))
     dd if="$gap_bin" of="$target_disk" bs="$meta_ss" skip=1 seek=1 count="$gap_sectors" conv=notrunc,fsync status=none || return 1
