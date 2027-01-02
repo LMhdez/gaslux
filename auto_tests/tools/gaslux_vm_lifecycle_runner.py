@@ -2157,9 +2157,17 @@ def verify_bcd_cleanup_diff(
 
                 path = _first_diff_path(b_obj, a_obj)
                 safe_path = path.replace("{", "").replace("}", "").replace("-", "").lower()[:24]
+                type_detail = ""
+                if safe_path.startswith("description"):
+                    b_type = _bcd_object_type(b_obj)
+                    a_type = _bcd_object_type(a_obj)
+                    type_detail = (
+                        f"_from{b_type if b_type is not None else 0:x}"
+                        f"_to{a_type if a_type is not None else 0:x}"
+                    )
                 raise HarnessError(
                     f"Unauthorized BCD modification in object {guid}: {path}",
-                    code=f"bcd_object_modified_{token}_{safe_path}",
+                    code=f"bcd_object_modified_{token}_{safe_path}{type_detail}",
                 )
             continue
 
