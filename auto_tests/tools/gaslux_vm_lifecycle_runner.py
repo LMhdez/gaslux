@@ -4317,6 +4317,13 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         qmp_error = f"{type(exc).__name__}: {exc}"
                         public_error_code = phase_error_code(exc)
                         missing.append("linux_clean_shutdown")
+                        try:
+                            _tail = apply_log.read_text(encoding="utf-8", errors="replace")[-4000:]
+                            print("GASLUX_UPDATE_APPLY_SERIAL_TAIL_BEGIN", flush=True)
+                            print(_tail, flush=True)
+                            print("GASLUX_UPDATE_APPLY_SERIAL_TAIL_END", flush=True)
+                        except OSError:
+                            pass
                     finally:
                         apply_console.close()
                         _terminate_process(apply_proc)
