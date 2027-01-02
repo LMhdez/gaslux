@@ -2248,7 +2248,7 @@ def verify_bcd_cleanup_diff(
                             for g in candidate
                             if g.casefold() != new_cf
                         ]
-                        if actual_without_new == candidate_without_new:
+                        if sorted(actual_without_new) == sorted(candidate_without_new):
                             matches = True
                             break
                     elif actual_list == candidate:
