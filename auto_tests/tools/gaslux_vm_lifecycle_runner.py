@@ -2167,7 +2167,7 @@ def verify_bcd_cleanup_diff(
                         if b_desc.get(key) != a_desc.get(key)
                     ]
                     key_name = diff_keys[0] if diff_keys else "values"
-                    safe_path = key_name.lower()[:12]
+                    safe_path = key_name.lower()[:24]
                     if key_name == "Type":
                         b_type = _bcd_object_type(b_obj)
                         a_type = _bcd_object_type(a_obj)
