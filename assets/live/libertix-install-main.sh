@@ -130,6 +130,8 @@ on_termination_signal() {
 trap 'on_termination_signal TERM 143' TERM
 trap 'on_termination_signal INT 130' INT
 
+NOBARA_ADMISSION_STATE="pending"
+
 on_exit() {
     local rc="$?"
 
@@ -144,7 +146,8 @@ on_exit() {
     set +u
     if declare -F fail_and_exit >/dev/null 2>&1 \
         && [ "${INSTALL_SUCCESS:-false}" = false ] \
-        && [ "${ROLLBACK_ATTEMPTED:-false}" = false ]; then
+        && [ "${ROLLBACK_ATTEMPTED:-false}" = false ] \
+        && { [ "${DISTRIBUTION_ID:-}" != "nobara" ] || [ "${NOBARA_ADMISSION_STATE:-pending}" != "pending" ]; }; then
         fail_and_exit "$rc" "unhandled shell exit at stage ${CURRENT_STAGE:-bootstrap}"
     fi
     exit "$rc"
@@ -166,6 +169,39 @@ else
 fi
 trap on_exit EXIT
 
+assert_nobara_early_write_admission_or_exit() {
+    if [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" != "1" ]; then
+        echo "NOBARA_ADMISSION_DENIED" >&2
+        NOBARA_ADMISSION_STATE="pending"
+        trap - EXIT ERR INT TERM
+        exit 1
+    fi
+    if [ "${GASLUX_EXPERIMENTAL_NOBARA_BACKEND:-0}" != "1" ]; then
+        echo "NOBARA_ADMISSION_DENIED" >&2
+        NOBARA_ADMISSION_STATE="pending"
+        trap - EXIT ERR INT TERM
+        exit 1
+    fi
+    case "${LIBERTIX_FIRMWARE_MODE:-}" in
+        bios|uefi) ;;
+        *)
+            echo "NOBARA_ADMISSION_DENIED" >&2
+            NOBARA_ADMISSION_STATE="pending"
+            trap - EXIT ERR INT TERM
+            exit 1
+            ;;
+    esac
+    if [ ! -e "${WINDOWS_DISK:-}" ]; then
+        echo "NOBARA_ADMISSION_DENIED" >&2
+        NOBARA_ADMISSION_STATE="pending"
+        trap - EXIT ERR INT TERM
+        exit 1
+    fi
+    NOBARA_ADMISSION_STATE="authorized"
+    return 0
+}
+
+
 echo "Libertix build: $(cat /etc/libertix-build-id 2>/dev/null || echo unknown)"
 wait_for_prereqs
 
@@ -174,6 +210,11 @@ wait_for_prereqs
 # disk identities, sizes, hashes, locale, and recovery transaction.
 mark "010-read-config"
 load_libertix_live_context "$LIBERTIX_FIRMWARE_MODE" || die "installation plan could not be loaded"
+if [ "${DISTRIBUTION_ID:-}" = "nobara" ]; then
+    TARGET_DISK="$(resolve_target_disk_from_manifest || true)"
+    WINDOWS_DISK="$TARGET_DISK"
+    assert_nobara_early_write_admission_or_exit
+fi
 if [ "${DISTRIBUTION_ID:-}" = bazzite ]; then
     # Refuse before backend resolution: its layout rejection uses die, which can reach rollback.
     trap - ERR EXIT INT TERM
@@ -246,7 +287,9 @@ echo "Plan: Id=$INSTALLATION_PLAN_ID Lang=$SYSTEM_LANG Keyboard=$KEYBOARD_LAYOUT
 # evidence, but never sufficient by itself because toram/loop devices can hide
 # the parent disk and removable media may contain similar labels.
 mark "020-detect-disk"
-TARGET_DISK=$(resolve_target_disk_from_manifest || true)
+if [ -z "${TARGET_DISK:-}" ]; then
+    TARGET_DISK=$(resolve_target_disk_from_manifest || true)
+fi
 LIVE_PART=""
 
 if [ -z "$TARGET_DISK" ]; then
@@ -487,8 +530,13 @@ case "$INSTALL_BACKEND" in
         # shellcheck source=/dev/null
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Installing Nobara via recovered native backend..."
-        GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
-            die "Nobara native installation failed"
+        if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ]; then
+            GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_bios_mbr_target_and_bootloader_or_die || \
+                die "Nobara BIOS/MBR native installation failed"
+        else
+            GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
+                die "Nobara native installation failed"
+        fi
         ;;
     archiso-cachyos)
         die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"
@@ -545,6 +593,8 @@ if [ "$INSTALL_BACKEND" != "nobara-calamares" ]; then
     if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
         echo "Preparing a durable MBR backup before installing GRUB..."
         prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
+        with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
+            die "durable bootloader write intent could not be persisted on Windows recovery volume"
         BOOTLOADER_WRITE_STARTED=true
         chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
     else

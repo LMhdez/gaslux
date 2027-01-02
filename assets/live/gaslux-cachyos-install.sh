@@ -67,10 +67,17 @@ PY
 
 verify_cachyos_handoff_or_die() {
     local root_uuid="$1"
+    local expected_firmware="${2:-uefi}"
+    local expected_partition_style="${3:-gpt}"
     local env_path="${GASLUX_CACHYOS_HANDOFF_ENVELOPE:-}"
     local sig_path="${GASLUX_CACHYOS_HANDOFF_SIG:-}"
     local key_path="${GASLUX_CACHYOS_HANDOFF_PUBKEY:-}"
     local cmdline_text
+
+    case "${expected_firmware}/${expected_partition_style}" in
+        uefi/gpt|bios/mbr) ;;
+        *) die "Unsupported expected CachyOS handoff layout: ${expected_firmware}/${expected_partition_style}" ;;
+    esac
 
     # Mandatory fail-closed authenticated Archiso handoff: missing material always aborts.
     [ -n "$env_path" ] && [ -n "$sig_path" ] && [ -n "$key_path" ] || \
@@ -83,6 +90,8 @@ verify_cachyos_handoff_or_die() {
     CMDLINE_TEXT="$cmdline_text" \
     RUN_ID="$RECOVERY_RUN_ID" \
     ROOT_UUID="$root_uuid" \
+    EXP_FW="$expected_firmware" \
+    EXP_PT="$expected_partition_style" \
     python3 - <<'PY' || die "Authenticated Archiso handoff verification failed"
 import os
 from pathlib import Path
@@ -95,8 +104,8 @@ verify_signed_handoff(
     os.environ["CMDLINE_TEXT"],
     expected_run_id=os.environ["RUN_ID"],
     expected_root_uuid=os.environ["ROOT_UUID"],
-    expected_firmware="uefi",
-    expected_partition_style="gpt",
+    expected_firmware=os.environ["EXP_FW"],
+    expected_partition_style=os.environ["EXP_PT"],
 )
 PY
 }
@@ -328,7 +337,7 @@ install_cachyos_target_and_bootloader_or_die() {
 
     root_uuid="$(blkid -s UUID -o value "$NEW_PART" 2>/dev/null || true)"
     [ -n "$root_uuid" ] || die "CachyOS root ext4 UUID is missing"
-    verify_cachyos_handoff_or_die "$root_uuid"
+    verify_cachyos_handoff_or_die "$root_uuid" "uefi" "gpt"
     esp_part="$(find_esp_partition || true)"
     [ -n "$esp_part" ] && [ -b "$esp_part" ] || die "UEFI ESP not found for CachyOS"
     esp_num="$(partition_number "$esp_part")"
@@ -552,3 +561,96 @@ PY
     sync
     complete_installation_state_step "target.bootloader-installed"
 }
+
+rollback_cachyos_bios_mbr_or_die() {
+    # Reuse durable Windows-volume MBR backup and 440-byte restore without deleting
+    # recovery evidence prior to independent restoration verification.
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$CACHYOS_LIB_DIR/gaslux-bios-mbr-common.sh"
+    declare -F restore_pre_grub_mbr_best_effort >/dev/null 2>&1 || \
+        die "Durable rollback helper restore_pre_grub_mbr_best_effort is unavailable"
+    restore_pre_grub_mbr_best_effort || \
+        die "CachyOS BIOS/MBR durable 440-byte MBR restore failed"
+}
+
+install_cachyos_bios_mbr_target_and_bootloader_or_die() {
+    local root_uuid secret_file
+
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$CACHYOS_LIB_DIR/gaslux-bios-mbr-common.sh"
+
+    verify_cachyos_lab_authorization_or_die
+    verify_cachyos_archiso_host_or_die
+    gaslux_bios_verify_host_not_uefi_or_die
+    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ] || \
+        die "CachyOS BIOS/MBR path requires LIBERTIX_FIRMWARE_MODE=bios"
+    [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
+        die "CachyOS BIOS/MBR refuses Secure Boot enabled"
+    [ -f "$CACHYOS_STAGE_SH" ] || die "Missing CachyOS stage helper: $CACHYOS_STAGE_SH"
+
+    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}" "${TARGET_DISK_SIZE_BYTES:-}"
+    declare -F prepare_bios_mbr_backup_or_die >/dev/null 2>&1 || \
+        die "Durable backup helper prepare_bios_mbr_backup_or_die is unavailable"
+    verify_cachyos_pacman_policy_or_die
+    verify_cachyos_transaction_state_or_die "live.distribution-extracted"
+
+    root_uuid="$(blkid -s UUID -o value "$NEW_PART" 2>/dev/null || true)"
+    [ -n "$root_uuid" ] || die "CachyOS root ext4 UUID is missing"
+    verify_cachyos_handoff_or_die "$root_uuid" "bios" "mbr"
+
+    # Persist verified durable MBR backup on the Windows recovery root BEFORE any mutation.
+    prepare_bios_mbr_backup_or_die || \
+        die "Pre-GRUB durable MBR backup could not be persisted and verified"
+    gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
+
+    secret_file="$(mktemp /run/gaslux-cachyos-hash-XXXXXX)"
+    trap 'rm -f -- "$secret_file"' RETURN
+    chmod 0600 "$secret_file"
+    printf '%s\n' "$PASSWORD_HASH" > "$secret_file"
+    printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.libertix-stage-owner
+
+    # Execute native pacstrap + signed CachyOS repo preservation + mkinitcpio -P.
+    LIBERTIX_FIRMWARE_MODE=bios bash "$CACHYOS_STAGE_SH" --install \
+        "$USERNAME" \
+        "$COMPUTER_NAME" \
+        "${SYSTEM_LANG:-en_US.UTF-8}" \
+        "${TIMEZONE:-Etc/UTC}" \
+        "$secret_file" \
+        "$RECOVERY_RUN_ID" \
+        "$root_uuid" || die "cachyos-stage-target.sh failed"
+
+    complete_installation_state_step "live.distribution-extracted"
+    start_installation_state_step "target.system-configured"
+    verify_cachyos_transaction_state_or_die "target.system-configured"
+
+    gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
+    complete_installation_state_step "target.system-configured"
+
+    start_installation_state_step "target.bootloader-installed"
+    verify_cachyos_transaction_state_or_die "target.bootloader-installed"
+    gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
+        die "Durable bootloader write intent could not be persisted before CachyOS GRUB write"
+    BOOTLOADER_WRITE_STARTED=true
+
+    run_logged arch-chroot /mnt/target grub-install \
+        --target=i386-pc \
+        --recheck \
+        "$WINDOWS_DISK"
+    if [ "${GASLUX_CACHYOS_SERIAL_CONSOLE:-0}" = "1" ]; then
+        mkdir -p /mnt/target/etc/default/grub.d
+        cat > /mnt/target/etc/default/grub.d/99-gaslux-serial.cfg <<'EOF'
+GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service"
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
+EOF
+        arch-chroot /mnt/target systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
+    fi
+    run_logged arch-chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
+    gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
+    printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.gaslux-stage-owner
+    chmod 0644 /mnt/target/.gaslux-stage-owner
+    sync
+    complete_installation_state_step "target.bootloader-installed"
+}
+

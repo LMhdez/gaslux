@@ -138,6 +138,7 @@ _BACKEND_PROFILES = {
         "package_manager": "rpm",
         "initramfs_cmd": ("dracut", "-f"),
         "bootloader_by_layout": {
+            "bios/mbr": ("grub", ("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")),
             "uefi/gpt": ("grub", ("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")),
         },
         "root_fs": "ext4",

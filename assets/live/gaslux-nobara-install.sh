@@ -272,7 +272,11 @@ configure_nobara_target_system() {
 
     mark "130-target-system-config"
     mount_target_runtime_filesystems
-    write_target_fstab_or_die
+    if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ]; then
+        gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
+    else
+        write_target_fstab_or_die
+    fi
 
     install -d -m 0755 /mnt/target/etc/libertix /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/sbin
     printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.gaslux-stage-owner
@@ -467,5 +471,186 @@ install_nobara_target_and_bootloader_or_die() {
         --esp-num "$esp_num" \
         --esp-guid "$esp_guid" \
         --efi-stage-dir "$efi_stage_dir"
+    complete_installation_state_step "target.bootloader-installed"
+}
+
+validate_nobara_bios_real_state_or_die() {
+    local target_dev="$1"
+    local expected_root_uuid="$2"
+    local real_ram_mib real_disk_bytes real_part_bytes real_part_gib
+    local root_src root_fs root_uuid root_opts
+    local sb_enabled_py="False"
+
+    real_ram_mib="$(awk '/^MemTotal:/ {print int($2 / 1024); exit}' /proc/meminfo 2>/dev/null || echo 0)"
+    real_disk_bytes="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
+    real_part_bytes="$(blockdev --getsize64 "$target_dev" 2>/dev/null || echo 0)"
+    real_part_gib=$((real_part_bytes / 1024 / 1024 / 1024))
+    [ "$real_disk_bytes" -gt 0 ] || die "Cannot read target disk capacity"
+    [ "$real_part_bytes" -gt 0 ] || die "Cannot read target partition capacity"
+
+    root_src="$(findmnt -rn -M /mnt/target -o SOURCE 2>/dev/null || true)"
+    root_fs="$(findmnt -rn -M /mnt/target -o FSTYPE 2>/dev/null || true)"
+    root_uuid="$(findmnt -rn -M /mnt/target -o UUID 2>/dev/null || true)"
+    root_opts="$(findmnt -rn -M /mnt/target -o OPTIONS 2>/dev/null || true)"
+    [ "$(realpath -e "$root_src" 2>/dev/null || true)" = "$(realpath -e "$target_dev")" ] || \
+        die "Mounted /mnt/target device ($root_src) diverges from authorized partition ($target_dev)"
+
+    [ "${SECURE_BOOT_ENABLED:-false}" = "true" ] && sb_enabled_py="True"
+
+    PYTHONPATH="$NOBARA_LIB_DIR" \
+    GASLUX_ROOT_FS="$root_fs" \
+    GASLUX_ROOT_UUID="$root_uuid" \
+    GASLUX_EXPECTED_ROOT_UUID="$expected_root_uuid" \
+    GASLUX_ROOT_OPTS="$root_opts" \
+    GASLUX_SB_ENABLED="$sb_enabled_py" \
+    GASLUX_RAM_MIB="$real_ram_mib" \
+    GASLUX_DISK_GIB="$real_part_gib" \
+    python3 - <<'PY'
+import os
+from gaslux_nobara_calamares_adapter import (
+    ProbeRefusal,
+    validate_nobara_geometry,
+    verify_nobara_premounted_target,
+)
+
+def is_readonly(opts: str) -> bool:
+    tokens = [t.strip() for t in opts.split(",") if t.strip()]
+    return "ro" in tokens or "rw" not in tokens
+
+root_uuid = os.environ["GASLUX_ROOT_UUID"]
+if root_uuid != os.environ["GASLUX_EXPECTED_ROOT_UUID"]:
+    raise ProbeRefusal("Real mounted root UUID does not match authorized target partition")
+if is_readonly(os.environ["GASLUX_ROOT_OPTS"]):
+    raise ProbeRefusal("Target root is not mounted read-write")
+
+geometry = validate_nobara_geometry(
+    [{"mountPoint": "/", "fs": os.environ["GASLUX_ROOT_FS"], "uuid": root_uuid}],
+    firmware_layout="bios/mbr",
+    ram_mib=int(os.environ["GASLUX_RAM_MIB"]),
+    disk_gib=int(os.environ["GASLUX_DISK_GIB"]),
+)
+verify_nobara_premounted_target(
+    [{"mountPoint": "/", "fs": os.environ["GASLUX_ROOT_FS"], "uuid": root_uuid}],
+    geometry,
+)
+PY
+}
+
+verify_nobara_bios_write_authorization_or_die() {
+    if [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ]; then
+        [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] || \
+            die "Nobara BIOS/MBR lab execution requires GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY"
+        command -v systemd-detect-virt >/dev/null 2>&1 || \
+            die "Cannot verify virtualization environment"
+        case "$(systemd-detect-virt --vm 2>/dev/null || true)" in
+            kvm|qemu) ;;
+            *) die "Refusing Nobara BIOS/MBR execution outside QEMU/KVM disposable VM" ;;
+        esac
+        return 0
+    fi
+    [ -n "${INSTALLATION_PLAN_PATH:-}" ] && [ -f "$INSTALLATION_PLAN_PATH" ] && [ ! -L "$INSTALLATION_PLAN_PATH" ] || \
+        die "Refusing Nobara BIOS/MBR writes: verified INSTALLATION_PLAN_PATH is required"
+    [ -n "${INSTALLATION_STATE_PATH:-}" ] && [ -f "$INSTALLATION_STATE_PATH" ] && [ ! -L "$INSTALLATION_STATE_PATH" ] || \
+        die "Refusing Nobara BIOS/MBR writes: verified INSTALLATION_STATE_PATH is required"
+    PYTHONPATH="$NOBARA_LIB_DIR" \
+    INSTALLATION_PLAN_PATH="$INSTALLATION_PLAN_PATH" \
+    INSTALLATION_STATE_PATH="$INSTALLATION_STATE_PATH" \
+    RECOVERY_RUN_ID="${RECOVERY_RUN_ID:-}" \
+    python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+plan_path = Path(os.environ["INSTALLATION_PLAN_PATH"])
+state_path = Path(os.environ["INSTALLATION_STATE_PATH"])
+plan = json.loads(plan_path.read_text(encoding="utf-8"))
+state = json.loads(state_path.read_text(encoding="utf-8"))
+if plan.get("distribution", {}).get("id") != "nobara":
+    raise SystemExit("Refusing Nobara BIOS/MBR writes: plan is not Nobara")
+if plan.get("runtime", {}).get("firmwareMode") != "bios":
+    raise SystemExit("Refusing Nobara BIOS/MBR writes: plan is not BIOS")
+if plan.get("runtime", {}).get("recoveryRunId") != os.environ["RECOVERY_RUN_ID"]:
+    raise SystemExit("Refusing Nobara BIOS/MBR writes: run ID mismatch")
+if not state.get("activeStep"):
+    raise SystemExit("Refusing Nobara BIOS/MBR writes: installation state is not active")
+PY
+}
+
+rollback_nobara_bios_mbr_or_die() {
+    # Reuse durable Windows-volume MBR backup and 440-byte restore without deleting
+    # recovery evidence prior to independent restoration verification.
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$NOBARA_LIB_DIR/gaslux-bios-mbr-common.sh"
+    declare -F restore_pre_grub_mbr_best_effort >/dev/null 2>&1 || \
+        die "Durable rollback helper restore_pre_grub_mbr_best_effort is unavailable"
+    restore_pre_grub_mbr_best_effort || \
+        die "Nobara BIOS/MBR durable 440-byte MBR restore failed"
+}
+
+install_nobara_bios_mbr_target_and_bootloader_or_die() {
+    local root_uuid
+    local caller_owns_extraction="${GASLUX_CALLER_OWNS_EXTRACTION:-0}"
+
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$NOBARA_LIB_DIR/gaslux-bios-mbr-common.sh"
+
+    verify_nobara_bios_write_authorization_or_die
+    verify_nobara_rootfs_compatible_or_die "$NEW_PART" >/dev/null 2>&1 || true
+    gaslux_bios_verify_host_not_uefi_or_die
+    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ] || \
+        die "Nobara BIOS/MBR path requires LIBERTIX_FIRMWARE_MODE=bios"
+    [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
+        die "Nobara BIOS/MBR refuses Secure Boot enabled"
+    [ -f "$NOBARA_LIB_DIR/gaslux-nobara-install.sh" ] || die "Missing Nobara backend"
+
+    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}" "${TARGET_DISK_SIZE_BYTES:-}"
+    declare -F prepare_bios_mbr_backup_or_die >/dev/null 2>&1 || \
+        die "Durable backup helper prepare_bios_mbr_backup_or_die is unavailable"
+    declare -F start_installation_state_step >/dev/null 2>&1 || \
+        die "Mandatory durable transaction helper start_installation_state_step is unavailable"
+    declare -F complete_installation_state_step >/dev/null 2>&1 || \
+        die "Mandatory durable transaction helper complete_installation_state_step is unavailable"
+
+    root_uuid="$(blkid -s UUID -o value "$NEW_PART" 2>/dev/null || true)"
+    [ -n "$root_uuid" ] || die "Nobara root ext4 UUID is missing"
+
+    # Persist verified durable MBR backup on the Windows recovery root BEFORE any mutation.
+    prepare_bios_mbr_backup_or_die || \
+        die "Pre-GRUB durable MBR backup could not be persisted and verified"
+    gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
+
+    # Extract and configure the Nobara rootfs.
+    if [ "$caller_owns_extraction" != "1" ]; then
+        start_installation_state_step "live.distribution-extracted"
+        if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+            ISO_SOURCE="$GASLUX_ISO_SOURCE_OVERRIDE"
+        fi
+        mark "105-verify-installer-iso"
+        if [ -n "${ISO_SOURCE:-}" ] && [ -f "${ISO_SOURCE}" ]; then
+            verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
+                die "Nobara installer ISO SHA-256 does not match the validated plan"
+        fi
+        mark "110-loop-mount-installer-iso"
+    fi
+    mark "120-unsquashfs"
+    install_nobara_from_iso_or_live "${ISO_SOURCE:-/mnt/windows/$(windows_path_to_relative "${ISO_WINDOWS_PATH:-}")}"
+    complete_installation_state_step "live.distribution-extracted"
+
+    start_installation_state_step "target.system-configured"
+    configure_nobara_target_system "$root_uuid"
+    complete_installation_state_step "target.system-configured"
+
+    start_installation_state_step "target.bootloader-installed"
+    mark "140-install-bootloader"
+    validate_nobara_bios_real_state_or_die "$NEW_PART" "$root_uuid"
+    gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
+        die "Durable bootloader write intent could not be persisted before Nobara GRUB write"
+    BOOTLOADER_WRITE_STARTED=true
+
+    run_logged chroot /mnt/target grub2-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    run_logged chroot /mnt/target /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg
+    gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub2/grub.cfg
+    sync
     complete_installation_state_step "target.bootloader-installed"
 }

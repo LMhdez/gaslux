@@ -1639,9 +1639,11 @@ def verify_pre_linux_checkpoint(
     _require(checkpoint.computed_id() == checkpoint.checkpoint_id,
              "checkpoint_id_mismatch", checkpoint.checkpoint_id)
     _require(len(checkpoint.layers) >= 1, "checkpoint_manifest_incomplete", "layers")
-    _require(checkpoint.ovmf.get("vars") is not None, "checkpoint_ovmf_missing", "vars")
-    _require(SHA256_RE.fullmatch(str(checkpoint.ovmf.get("code_sha256") or "")) is not None,
-             "checkpoint_ovmf_code_missing")
+    bios_platform = str(getattr(checkpoint, "platform", "")).endswith("bios-mbr")
+    if not bios_platform:
+        _require(checkpoint.ovmf.get("vars") is not None, "checkpoint_ovmf_missing", "vars")
+        _require(SHA256_RE.fullmatch(str(checkpoint.ovmf.get("code_sha256") or "")) is not None,
+                 "checkpoint_ovmf_code_missing")
     if not checkpoint.source.get("authenticated"):
         raise CheckpointError("checkpoint_source_unauthenticated",
                              str(checkpoint.source.get("reason") or "unknown"))
@@ -2801,9 +2803,11 @@ def verify_pre_linux_checkpoint_portable(
     _require(checkpoint.computed_id() == checkpoint.checkpoint_id,
              "checkpoint_id_mismatch", checkpoint.checkpoint_id)
     _require(len(checkpoint.layers) >= 1, "checkpoint_manifest_incomplete", "layers")
-    _require(checkpoint.ovmf.get("vars") is not None, "checkpoint_ovmf_missing", "vars")
-    _require(SHA256_RE.fullmatch(str(checkpoint.ovmf.get("code_sha256") or "")) is not None,
-             "checkpoint_ovmf_code_missing")
+    bios_platform = str(getattr(checkpoint, "platform", "")).endswith("bios-mbr")
+    if not bios_platform:
+        _require(checkpoint.ovmf.get("vars") is not None, "checkpoint_ovmf_missing", "vars")
+        _require(SHA256_RE.fullmatch(str(checkpoint.ovmf.get("code_sha256") or "")) is not None,
+                 "checkpoint_ovmf_code_missing")
     if not checkpoint.source.get("authenticated"):
         raise CheckpointError("checkpoint_source_unauthenticated",
                              str(checkpoint.source.get("reason") or "unknown"))

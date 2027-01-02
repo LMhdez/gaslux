@@ -698,8 +698,7 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     src = (ROOT / "assets/live/libertix-install-main.sh").read_text(encoding="utf-8")
     fn_start = src.index("assert_nobara_early_write_admission_or_exit() {")
     fn_end = src.index(
-        '\nif [ "$DISTRIBUTION_ID" = "nobara" ]; then\n'
-        "    assert_nobara_early_write_admission_or_exit",
+        '\necho "Libertix build:',
         fn_start,
     )
     fn_text = src[fn_start:fn_end]
@@ -756,7 +755,7 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     assert not sentinel.exists()
 
     # Negative: non-UEFI firmware must NOT trigger rollback
-    r3 = _run_gate(LIBERTIX_FIRMWARE_MODE="bios")
+    r3 = _run_gate(LIBERTIX_FIRMWARE_MODE="uefi/mbr")
     assert r3.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r3.stderr
     assert not sentinel.exists()
 
@@ -813,6 +812,71 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     )
     assert legacy_err.returncode == 99
     assert sentinel.exists() and "CALLED_FAIL" in sentinel.read_text(encoding="utf-8")
+
+
+def test_nobara_admission_resolves_windows_disk_from_manifest(tmp_path: Path) -> None:
+    src = (ROOT / "assets/live/libertix-install-main.sh").read_text(encoding="utf-8")
+    init_start = src.index('NOBARA_ADMISSION_STATE="pending"')
+    traps_text = src[init_start:src.index(". /usr/local/lib/libertix/", init_start)]
+    fn_start = src.index("assert_nobara_early_write_admission_or_exit() {")
+    fn_end = src.index("\n\necho \"Libertix build:", fn_start)
+    fn_text = src[fn_start:fn_end]
+    block_start = src.index('if [ "${DISTRIBUTION_ID:-}" = "nobara" ]; then')
+    block_end = src.index("\nfi", block_start) + len("\nfi")
+    admission_block = src[block_start:block_end]
+
+    # Behavioral check: orchestrator resets WINDOWS_DISK="" before calling admission block.
+    fake_disk = tmp_path / "fake-disk"
+    fake_disk.write_bytes(b"")
+    sentinel = tmp_path / "rollback-sentinel"
+    fail_file = tmp_path / "fail.log"
+
+    def _run_block(resolved_disk: str, **overrides: str) -> subprocess.CompletedProcess[str]:
+        sentinel.unlink(missing_ok=True)
+        env = {
+            **os.environ,
+            "DISTRIBUTION_ID": "nobara",
+            "LIBERTIX_FIRMWARE_MODE": "uefi",
+            "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN": "1",
+            "GASLUX_EXPERIMENTAL_NOBARA_BACKEND": "1",
+            "WINDOWS_DISK": str(fake_disk),  # must be ignored because line 21 resets it
+            "INSTALL_SUCCESS": "false",
+            "ROLLBACK_ATTEMPTED": "false",
+            "FAIL_FILE": str(fail_file),
+        }
+        env.update(overrides)
+        script = (
+            'WINDOWS_DISK=""\n'
+            'TARGET_DISK=""\n'
+            f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
+            f"resolve_target_disk_from_manifest() {{ printf '%s\\n' '{resolved_disk}'; }}\n"
+            f"{traps_text}\n"
+            "trap on_exit EXIT\n"
+            f"{fn_text}\n"
+            f"{admission_block}\n"
+            'printf "ADMITTED=%s DISK=%s\\n" "$NOBARA_ADMISSION_STATE" "$WINDOWS_DISK"\n'
+        )
+        return subprocess.run(
+            ["bash", "-c", script], env=env, capture_output=True, text=True, check=False
+        )
+
+    # Positive: manifest resolves existing target disk -> authorized even after WINDOWS_DISK="".
+    ok = _run_block(str(fake_disk))
+    assert ok.returncode == 0, ok.stderr
+    assert f"ADMITTED=authorized DISK={fake_disk}" in ok.stdout
+    assert not sentinel.exists()
+
+    # Negative: manifest returns empty -> denied even if caller exported WINDOWS_DISK.
+    empty = _run_block("")
+    assert empty.returncode == 1
+    assert "NOBARA_ADMISSION_DENIED" in empty.stderr
+    assert not sentinel.exists()
+
+    # Negative: manifest returns nonexistent path -> denied without rollback.
+    missing = _run_block(str(tmp_path / "does-not-exist"))
+    assert missing.returncode == 1
+    assert "NOBARA_ADMISSION_DENIED" in missing.stderr
+    assert not sentinel.exists()
 
 
 def test_nobara_efi_plan_binding_canonical_fields(tmp_path: Path) -> None:

@@ -194,8 +194,8 @@ validate_durable_bios_mbr_backup() {
 }
 
 publish_durable_bios_mbr_backup() {
-    local windows_root="$1" source_backup="$2" backup_directory parent temporary
-    local source_hash published_hash
+    local windows_root="$1" source_backup="$2" gap_source_dir="${3:-}" backup_directory parent temporary
+    local source_hash published_hash f
 
     [ -f "$source_backup" ] || return 2
     [ "$(stat -c %s "$source_backup" 2>/dev/null || echo 0)" -eq 512 ] || return 2
@@ -209,24 +209,39 @@ publish_durable_bios_mbr_backup() {
         published_hash="$(awk 'NR == 1 {print $1}' \
             "$backup_directory/mbr-before-grub.sha256")"
         [ "$source_hash" = "$published_hash" ] || return 2
+        if [ -f "$backup_directory/recovery-mode" ]; then
+            (cd "$backup_directory" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || return 2
+        fi
         return 0
     fi
 
+    # Stage ALL recovery files (MBR bootstrap + gap + metadata + recovery-mode)
+    # inside a single temp directory, verify and fsync, then atomically mv into place.
     temporary="$(mktemp -d "$parent/.mbr-backup.XXXXXX")" || return 1
     if ! install -m 0600 "$source_backup" "$temporary/mbr-before-grub.bin" ||
         ! (
             cd "$temporary" &&
                 sha256sum mbr-before-grub.bin > mbr-before-grub.sha256
-        ) ||
-        ! sync "$temporary/mbr-before-grub.bin" "$temporary/mbr-before-grub.sha256" 2>/dev/null; then
-        rm -f "$temporary/mbr-before-grub.bin" "$temporary/mbr-before-grub.sha256"
-        rmdir "$temporary" 2>/dev/null || true
+        ); then
+        rm -rf -- "$temporary"
         return 1
     fi
+    if [ -n "$gap_source_dir" ]; then
+        for f in mbr-and-gap-before-grub.bin mbr-and-gap-before-grub.sha256 mbr-and-gap-before-grub.meta recovery-mode; do
+            if [ ! -f "$gap_source_dir/$f" ] || [ -L "$gap_source_dir/$f" ] || ! install -m 0600 "$gap_source_dir/$f" "$temporary/$f"; then
+                rm -rf -- "$temporary"
+                return 1
+            fi
+        done
+        if ! (cd "$temporary" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1); then
+            rm -rf -- "$temporary"
+            return 2
+        fi
+    fi
     chmod 0600 "$temporary/mbr-before-grub.sha256"
+    sync "$temporary"/* 2>/dev/null || sync
     if ! mv "$temporary" "$backup_directory"; then
-        rm -f "$temporary/mbr-before-grub.bin" "$temporary/mbr-before-grub.sha256"
-        rmdir "$temporary" 2>/dev/null || true
+        rm -rf -- "$temporary"
         return 1
     fi
     sync "$backup_directory" 2>/dev/null || sync
@@ -267,11 +282,80 @@ with_windows_mounted_for_mbr_backup() {
     mkdir -p "$mountpoint"
     mount -t ntfs-3g -o rw "$WINDOWS_PART" "$mountpoint" || return 1
     case "$operation" in
-        publish) publish_durable_bios_mbr_backup "$mountpoint" "$local_backup" || result=$? ;;
+        publish) publish_durable_bios_mbr_backup "$mountpoint" "$local_backup" "${MBR_GAP_STAGE_DIR:-}" || result=$? ;;
         load) load_durable_bios_mbr_backup "$mountpoint" "$local_backup" || result=$? ;;
+        publish-gap)
+            local backup_directory disk_sig first_start sector_size
+            backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
+            if [ "$result" -eq 0 ] && [ ! -e "$backup_directory/mbr-and-gap-before-grub.bin" ] && [ ! -e "$backup_directory/recovery-mode" ]; then
+                disk_sig="$(dd if="${WINDOWS_DISK:-$DISK}" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')"
+                sector_size="$(blockdev --getss "${WINDOWS_DISK:-$DISK}" 2>/dev/null || echo 512)"
+                first_start="$(parted -sm "${WINDOWS_DISK:-$DISK}" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
+                gaslux_backup_mbr_and_gap "${WINDOWS_DISK:-$DISK}" "$backup_directory" "$disk_sig" "$first_start" "$sector_size" "${RECOVERY_RUN_ID:-}" || result=$?
+            elif [ "$result" -eq 0 ]; then
+                # Immutable across retries (BIOS-781-04): verify existing backup SHA-256 instead of reconstructing or overwriting.
+                (cd "$backup_directory" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
+            fi
+            ;;
+        persist-intent)
+            local backup_directory
+            backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
+            if [ "$result" -eq 0 ]; then
+                # Bind write intent to the already-verified durable recovery bundle (BIOS-781-08/09).
+                [ -f "$backup_directory/mbr-before-grub.bin" ] && [ -f "$backup_directory/mbr-and-gap-before-grub.bin" ] || result=2
+                if [ "$result" -eq 0 ]; then
+                    (cd "$backup_directory" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
+                fi
+                if [ "$result" -eq 0 ]; then
+                    gaslux_persist_bootloader_write_intent "$backup_directory" "${RECOVERY_RUN_ID:-}" || result=1
+                fi
+            fi
+            ;;
+        load-gap)
+            local backup_directory dest_dir rec_mode
+            backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
+            if [ "$result" -eq 0 ]; then
+                if [ -f "$backup_directory/recovery-mode" ]; then
+                    rec_mode="$(head -n1 "$backup_directory/recovery-mode" 2>/dev/null || true)"
+                    if [ "$rec_mode" != "mbr-and-gap" ]; then
+                        result=2
+                    fi
+                elif [ -e "$backup_directory/mbr-and-gap-before-grub.bin" ] || [ -e "$backup_directory/mbr-and-gap-before-grub.meta" ] || [ -e "$backup_directory/mbr-and-gap-before-grub.sha256" ]; then
+                    rec_mode="mbr-and-gap"
+                else
+                    # Legitimate historical MBR-only transaction created before gap backup existed.
+                    MBR_BACKUP_MODE="legacy-mbr-only"
+                    result=3
+                fi
+                if [ "$result" -eq 0 ] && [ "$rec_mode" = "mbr-and-gap" ]; then
+                    if [ ! -f "$backup_directory/mbr-and-gap-before-grub.bin" ] || [ ! -f "$backup_directory/mbr-and-gap-before-grub.sha256" ] || [ ! -f "$backup_directory/mbr-and-gap-before-grub.meta" ]; then
+                        # Required gap backup is missing or incomplete: fail closed (never downgrade).
+                        result=2
+                    else
+                        dest_dir="${MBR_GAP_BACKUP_DIR:-/run/libertix/mbr-gap-backup}"
+                        mkdir -p "$dest_dir"
+                        install -m 0600 "$backup_directory/mbr-and-gap-before-grub.bin" "$dest_dir/mbr-and-gap-before-grub.bin" || result=1
+                        install -m 0600 "$backup_directory/mbr-and-gap-before-grub.sha256" "$dest_dir/mbr-and-gap-before-grub.sha256" || result=1
+                        install -m 0600 "$backup_directory/mbr-and-gap-before-grub.meta" "$dest_dir/mbr-and-gap-before-grub.meta" || result=1
+                        if [ -f "$backup_directory/bootloader-write-intent" ] && [ ! -L "$backup_directory/bootloader-write-intent" ]; then
+                            install -m 0600 "$backup_directory/bootloader-write-intent" "$dest_dir/bootloader-write-intent" || result=1
+                        else
+                            rm -f "$dest_dir/bootloader-write-intent"
+                        fi
+                        (cd "$dest_dir" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
+                        if [ "$result" -eq 0 ]; then
+                            MBR_GAP_BACKUP_DIR="$dest_dir"
+                            MBR_BACKUP_MODE="mbr-and-gap"
+                        else
+                            rm -f "$dest_dir/bootloader-write-intent"
+                        fi
+                    fi
+                fi
+            fi
+            ;;
         *) result=2 ;;
     esac
-    if [ "$operation" = publish ] && [ "$result" -eq 0 ]; then
+    if { [ "$operation" = publish ] || [ "$operation" = publish-gap ] || [ "$operation" = persist-intent ]; } && [ "$result" -eq 0 ]; then
         local backup_directory
         backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
         [ "$result" -ne 0 ] || \
@@ -285,8 +369,19 @@ with_windows_mounted_for_mbr_backup() {
 prepare_bios_mbr_backup_or_die() {
     local load_result=0
 
+    # BIOS-781-04: On retry, reuse existing immutable durable backup.
+    # NEVER reconstruct missing original gap evidence from a potentially modified disk.
     if with_windows_mounted_for_mbr_backup load "$MBR_BACKUP"; then
         echo "Reusing the verified durable pre-GRUB MBR backup."
+        with_windows_mounted_for_mbr_backup load-gap "$MBR_BACKUP" || {
+            local gap_rc=$?
+            if [ "$gap_rc" -eq 3 ]; then
+                echo "Verified historical legacy MBR-only backup detected."
+                return 0
+            fi
+            echo "ERROR: existing durable recovery-mode requires intact mbr-and-gap backup (rc=$gap_rc)" >&2
+            return "$gap_rc"
+        }
         return 0
     else
         load_result=$?
@@ -295,11 +390,39 @@ prepare_bios_mbr_backup_or_die() {
 
     run_logged dd if="${WINDOWS_DISK:-$DISK}" of="$MBR_BACKUP" bs=512 count=1 iflag=fullblock status=none
     [ "$(stat -c %s "$MBR_BACKUP" 2>/dev/null || echo 0)" -eq 512 ] || return 2
-    with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP"
+    declare -F gaslux_backup_mbr_and_gap >/dev/null 2>&1 || return 1
+    local gap_stage disk_sig sector_size first_start
+    gap_stage="$(mktemp -d "${TMPDIR:-/tmp}/gaslux-mbr-gap-stage.XXXXXX")" || return 1
+    disk_sig="$(dd if="${WINDOWS_DISK:-$DISK}" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || { rm -rf -- "$gap_stage"; return 1; }
+    sector_size="$(blockdev --getss "${WINDOWS_DISK:-$DISK}" 2>/dev/null || echo 512)"
+    first_start="$(parted -sm "${WINDOWS_DISK:-$DISK}" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
+    local stage_rc=0
+    gaslux_backup_mbr_and_gap "${WINDOWS_DISK:-$DISK}" "$gap_stage" "$disk_sig" "$first_start" "$sector_size" "${RECOVERY_RUN_ID:-}" || stage_rc=$?
+    if [ "$stage_rc" -eq 0 ]; then
+        MBR_GAP_STAGE_DIR="$gap_stage" with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP" || stage_rc=$?
+    fi
+    rm -rf -- "$gap_stage"
+    [ "$stage_rc" -eq 0 ] || return "$stage_rc"
+    MBR_BACKUP_MODE="mbr-and-gap"
 }
 
 load_bios_mbr_backup_for_rollback() {
-    with_windows_mounted_for_mbr_backup load "$MBR_BACKUP"
+    local gap_rc=0
+    MBR_BACKUP_MODE=""
+    MBR_GAP_BACKUP_DIR=""
+    with_windows_mounted_for_mbr_backup load "$MBR_BACKUP" || return $?
+    with_windows_mounted_for_mbr_backup load-gap "$MBR_BACKUP" || gap_rc=$?
+    if [ "$gap_rc" -eq 0 ]; then
+        return 0
+    fi
+    if [ "$gap_rc" -eq 3 ]; then
+        # Legitimate historical MBR-only transaction (no recovery-mode=mbr-and-gap marker).
+        return 0
+    fi
+    # Missing/corrupted required gap backup: fail closed (BIOS-781-01).
+    MBR_BACKUP_MODE=""
+    MBR_GAP_BACKUP_DIR=""
+    return "$gap_rc"
 }
 
 publish_installation_state_mirror() {

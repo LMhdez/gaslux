@@ -212,6 +212,7 @@ install_live_installer_assets() {
         "0755|$ROOT_DIR/assets/live/libertix-apply-windows-preferences.py|/usr/local/lib/libertix/libertix-apply-windows-preferences.py"
         "0755|$ROOT_DIR/assets/live/libertix-apply-keyboard-once.sh|/usr/local/lib/libertix/libertix-apply-keyboard-once.sh"
         "0755|$ROOT_DIR/assets/live/libertix-rollback-common.sh|/usr/local/lib/libertix/libertix-rollback-common.sh"
+        "0755|$ROOT_DIR/assets/live/gaslux-bios-mbr-common.sh|/usr/local/lib/libertix/gaslux-bios-mbr-common.sh"
         "0755|$ROOT_DIR/assets/live/libertix-runner-stage-common.sh|/usr/local/lib/libertix/libertix-runner-stage-common.sh"
         "0644|$ROOT_DIR/assets/live/libertix-stages.tsv|/usr/local/lib/libertix/libertix-stages.tsv"
         "0755|$ROOT_DIR/assets/live/cleanup-bcd-main.py|/usr/local/lib/libertix/cleanup-bcd-main.py"

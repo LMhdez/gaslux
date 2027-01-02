@@ -3591,7 +3591,8 @@ def open_targeted_cut(directory, token, inputs, *, run_id, candidate_head, platf
     if ([layer.source_path for layer in checkpoint.layers] != [str(overlay), str(backing)]
             or checkpoint.layers[-1].sha256 != inputs["source_sha"]
             or checkpoint.source["sha256"] != inputs["source_sha"]
-            or checkpoint.ovmf["code_sha256"] != inputs["media"]["ovmf_code"]):
+            or (not str(platform).endswith("bios-mbr")
+                and checkpoint.ovmf["code_sha256"] != inputs["media"]["ovmf_code"])):
         raise HarnessError("TARGETED disk chain or OVMF code differs from the pinned cut")
     checkpoint_controller.verify_pre_linux_checkpoint(
         checkpoint, run_id=run_id, candidate_head=candidate_head,
@@ -3629,10 +3630,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
     if resume and not SHA256_RE.fullmatch(resume):
         raise HarnessError("TARGETED checkpoint token must be a SHA-256 digest")
     boot_harness.validate_compatibility(args.distro, args.firmware)
-    if args.firmware == "bios-mbr":
+    if args.firmware == "bios-mbr" and args.distro != "cachyos":
         raise HarnessError(
-            "BIOS/MBR lifecycle is unsupported by this harness: "
-            "Windows collection and Linux handoff require UEFI/GPT."
+            "BIOS/MBR lifecycle is unsupported by this harness for "
+            f"{args.distro}: Windows collection and Linux handoff require UEFI/GPT."
         )
     overlay = Path(args.overlay)
     validate_regular_file_path(overlay, "overlay", must_exist=not args.dry_run)
@@ -3770,6 +3771,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
         ))
         ovmf_code: Path | None = None
         ovmf_vars_copy: Path | None = None
+        src_vars: Path | None = None
         ovmf_code_sha256: str | None = None
         ovmf_vars_template_sha256: str | None = None
         ovmf_secure_boot_capable = False
@@ -3876,11 +3878,14 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             if (reference_product is None or reference_product["transaction_id"] != transaction_id
                     or reference_product["exe_sha256"] != product_report["sha256"]):
                 raise HarnessError("TARGETED baseline is unrelated to the requested product and transaction")
-            ovmf_vars_copy = tmp_dir / "RESUMED_VARS.fd"
-            checkpoint_controller._copy_owned(
-                checkpoint_dir / checkpoint_controller.CHECKPOINT_OVMF_VARS_NAME, ovmf_vars_copy,
-                pre_linux_checkpoint.ovmf["vars"]["sha256"],
-            )
+            if platform.endswith("bios-mbr"):
+                ovmf_vars_copy = None
+            else:
+                ovmf_vars_copy = tmp_dir / "RESUMED_VARS.fd"
+                checkpoint_controller._copy_owned(
+                    checkpoint_dir / checkpoint_controller.CHECKPOINT_OVMF_VARS_NAME, ovmf_vars_copy,
+                    pre_linux_checkpoint.ovmf["vars"]["sha256"],
+                )
             phases = LIFECYCLE_PHASES[1:1 + next(
                 i for i, phase in enumerate(LIFECYCLE_PHASES) if phase.name == target_phase
             )]

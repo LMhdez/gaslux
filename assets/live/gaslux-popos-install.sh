@@ -231,3 +231,117 @@ EOF
         "$POPOS_BOOT_LOADER" > "$POPOS_EFI_OWNER_MARKER"
     sync
 }
+
+rollback_popos_bios_mbr_or_die() {
+    # Reuse durable Windows-volume MBR backup and 440-byte restore without deleting
+    # recovery evidence prior to independent restoration verification.
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$POPOS_LIB_DIR/gaslux-bios-mbr-common.sh"
+    declare -F restore_pre_grub_mbr_best_effort >/dev/null 2>&1 || \
+        die "Durable rollback helper restore_pre_grub_mbr_best_effort is unavailable"
+    restore_pre_grub_mbr_best_effort || \
+        die "Pop!_OS BIOS/MBR durable 440-byte MBR restore failed"
+}
+
+install_popos_bios_mbr_target_and_bootloader_or_die() {
+    local squashfs_path manifest_remove root_uuid root_num
+
+    # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
+    source "$POPOS_LIB_DIR/gaslux-bios-mbr-common.sh"
+
+    verify_popos_lab_authorization_or_die
+    [ -r /etc/os-release ] || die "Missing /etc/os-release; Pop!_OS live host required"
+    grep -qxE 'ID="?pop"?' /etc/os-release || \
+        die "Current host is not Pop!_OS (ID!=pop); refusing generic Debian fallback"
+    gaslux_bios_verify_host_not_uefi_or_die
+    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ] || \
+        die "Pop!_OS BIOS/MBR path requires LIBERTIX_FIRMWARE_MODE=bios"
+    [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
+        die "Pop!_OS BIOS/MBR requires Secure Boot disabled"
+
+    PYTHONPATH="$POPOS_LIB_DIR" python3 - <<'PY' || die "Pop!_OS BIOS/MBR bootloader policy rejected"
+from gaslux_popos_distinst_adapter import select_popos_bootloader
+layout = select_popos_bootloader("bios", "mbr", False)
+assert layout["bootloader"] == "grub"
+assert layout["esp_required"] is False
+assert layout["kernel_boot_tool"] == "update-grub"
+PY
+
+    command -v distinst >/dev/null 2>&1 || \
+        die "Native /usr/bin/distinst binary missing on Pop!_OS live host"
+    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}" "${TARGET_DISK_SIZE_BYTES:-}"
+    declare -F prepare_bios_mbr_backup_or_die >/dev/null 2>&1 || \
+        die "Durable backup helper prepare_bios_mbr_backup_or_die is unavailable"
+
+    mapfile -t squash_list < <(find /cdrom /run/live/medium -maxdepth 3 -type f -name 'filesystem.squashfs' 2>/dev/null | sort -u)
+    [ "${#squash_list[@]}" -eq 1 ] || die "Expected exactly one filesystem.squashfs (found ${#squash_list[@]})"
+    squashfs_path="${squash_list[0]}"
+    manifest_remove="$(dirname "$squashfs_path")/filesystem.manifest-remove"
+    [ -f "$manifest_remove" ] || die "Missing filesystem.manifest-remove alongside squashfs"
+
+    # Persist verified durable MBR backup AND arm durable rollback state strictly BEFORE
+    # invoking distinst or any command capable of modifying MBR/partition metadata.
+    prepare_bios_mbr_backup_or_die || \
+        die "Pre-GRUB durable MBR backup could not be persisted and verified"
+    with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
+        die "Durable bootloader write intent could not be persisted before Pop!_OS distinst write"
+    declare -F start_installation_state_step >/dev/null 2>&1 || \
+        die "Mandatory durable transaction helper start_installation_state_step is unavailable"
+    declare -F complete_installation_state_step >/dev/null 2>&1 || \
+        die "Mandatory durable transaction helper complete_installation_state_step is unavailable"
+    # distinst itself writes GRUB/MBR; intent is already durable, so arm recovery now.
+    BOOTLOADER_WRITE_STARTED=true
+
+    # Run native distinst in BIOS/MBR mode WITHOUT any UEFI ESP mount requirement.
+    root_num="$(partition_number "$NEW_PART")"
+    run_logged distinst \
+        --squashfs "$squashfs_path" \
+        --remove "$manifest_remove" \
+        --hostname "$COMPUTER_NAME" \
+        --keyboard us \
+        --lang "${SYSTEM_LANG:-en_US.UTF-8}" \
+        --block "$WINDOWS_DISK" \
+        --use "$WINDOWS_DISK:$root_num:ext4:mount=/" \
+        --no-efi-vars
+
+    # distinst returned success: extraction is now genuinely complete.
+    complete_installation_state_step "live.distribution-extracted" || \
+        die "Failed to complete live.distribution-extracted after distinst"
+    udevadm settle || true
+    root_uuid="$(blkid -p -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$root_uuid" ] || die "Missing post-distinst root UUID on $NEW_PART"
+
+    mkdir -p /mnt/target
+    mountpoint -q /mnt/target || run_logged mount "$NEW_PART" /mnt/target
+    gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
+    gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
+
+    for mp in dev dev/pts proc sys run; do
+        mountpoint -q "/mnt/target/$mp" || run_logged mount --bind "/$mp" "/mnt/target/$mp"
+    done
+    start_installation_state_step "target.system-configured" || \
+        die "Failed to start target.system-configured after distinst"
+    if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
+        run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
+    fi
+    printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
+    printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
+    chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
+    complete_installation_state_step "target.system-configured" || \
+        die "Failed to complete target.system-configured"
+    start_installation_state_step "target.bootloader-installed" || \
+        die "Failed to start target.bootloader-installed"
+
+    # Verify GRUB BIOS (i386-pc) is present before writing MBR bootstrap code.
+    gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    BOOTLOADER_WRITE_STARTED=true
+    run_logged chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    run_logged chroot /mnt/target update-grub
+    gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
+    printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.gaslux-stage-owner
+    chmod 0644 /mnt/target/.gaslux-stage-owner
+    sync
+    complete_installation_state_step "target.bootloader-installed" || \
+        die "Failed to complete target.bootloader-installed for Pop!_OS BIOS/MBR"
+}
+

@@ -351,6 +351,16 @@ def test_parse_rollback_and_persistence_receipts():
         with pytest.raises(LifecycleReceiptError):
             parse_phase_receipt(bad_rb, phase="ROLLBACK")
 
+    # BIOS/MBR rollback receipts carry only RC; producer status/bytes are verified separately.
+    bios_rb = "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap\nGASLUX_RECEIPT_ROLLBACK_RC=0\n"
+    assert parse_phase_receipt(bios_rb, phase="ROLLBACK", firmware="bios")["RC"] == "0"
+    with pytest.raises(LifecycleReceiptError):
+        parse_phase_receipt(bios_rb, phase="ROLLBACK")
+    with pytest.raises(LifecycleReceiptError):
+        parse_phase_receipt("GASLUX_RECEIPT_ROLLBACK_RC=1\n", phase="ROLLBACK", firmware="bios")
+    with pytest.raises(LifecycleReceiptError):
+        parse_phase_receipt(bios_rb, phase="ROLLBACK", firmware="unknown")
+
     assert (
         parse_phase_receipt("GASLUX_RECEIPT_PERSISTENCE_RC=0\n", phase="PERSISTENCE")["RC"] == "0"
     )
