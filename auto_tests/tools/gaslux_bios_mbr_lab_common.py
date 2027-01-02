@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -110,6 +111,7 @@ def create_disposable_bios_target(
             "mkpart", "primary", "ext4", "2230272s", "100%",
         ]
     )
+    _rewrite_mbr_chs_for_block_device_geometry(raw_disk)
     mbr_sig_hex = read_mbr_sig(raw_disk)
     if mbr_sig_hex == "00000000":
         _run(["sfdisk", "--disk-id", str(raw_disk), "0x1234abcd"])
@@ -202,6 +204,62 @@ def create_disposable_bios_target(
         "win_canary_sha": win_canary_sha,
         "winre_sha": winre_sha,
     }
+
+
+def _sector_to_mbr_chs(sector: int, heads: int = 255, sectors: int = 63) -> bytes:
+    """Encode an LBA sector as MBR CHS bytes (head, sector, cylinder) like libparted."""
+    real_c = sector // (heads * sectors)
+    real_h = (sector // sectors) % heads
+    real_s = sector % sectors
+    if real_c > 1021:  # libparted MAX_CHS_CYLINDER
+        real_c = 1023
+        real_h = heads - 1
+        real_s = sectors - 1
+    head = real_h & 0xFF
+    sector_byte = (real_s + 1 + ((real_c >> 8) << 6)) & 0xFF
+    cylinder = real_c & 0xFF
+    return bytes((head, sector_byte, cylinder))
+
+
+def _rewrite_mbr_chs_for_block_device_geometry(
+    raw_disk: Path, *, heads: int = 255, sectors: int = 63
+) -> None:
+    """Align fixture MBR CHS with what libparted reports for a real block device.
+
+    libparted on a regular file defaults to a 4-head/32-sector CHS geometry, while
+    Linux block devices (including virtio-blk) expose a 255-head/63-sector bios_geom.
+    When an installer recreates the owned partition, libparted recomputes that entry's
+    CHS from the block-device geometry; unmodified entries keep their original bytes.
+    Rewriting the fixture entries to the block-device geometry removes this host-file
+    artifact so exact MBR preservation checks remain strict.
+    """
+    data = bytearray(raw_disk.read_bytes()[:512])
+    if len(data) != 512 or data[510:512] != b"\x55\xaa":
+        raise RuntimeError(f"Invalid fixture MBR while aligning CHS geometry: {raw_disk}")
+    for idx in range(4):
+        off = 446 + idx * 16
+        lba, length = struct.unpack_from("<II", data, off + 8)
+        if data[off + 4] == 0 or lba == 0 or length == 0:
+            continue
+        data[off + 1 : off + 4] = _sector_to_mbr_chs(lba, heads, sectors)
+        data[off + 5 : off + 8] = _sector_to_mbr_chs(lba + length - 1, heads, sectors)
+    with raw_disk.open("r+b") as fh:
+        fh.seek(0)
+        fh.write(data)
+
+
+def _describe_mbr_tail_changes(before_mbr: bytes, after_mbr: bytes) -> str:
+    changes: list[str] = []
+    for label, lo, hi in (("signature", 440, 444), ("reserved", 444, 446), ("bootsig", 510, 512)):
+        if before_mbr[lo:hi] != after_mbr[lo:hi]:
+            changes.append(f"{label}:{before_mbr[lo:hi].hex()}->{after_mbr[lo:hi].hex()}")
+    for idx in range(4):
+        off = 446 + idx * 16
+        before_entry = before_mbr[off : off + 16]
+        after_entry = after_mbr[off : off + 16]
+        if before_entry != after_entry:
+            changes.append(f"p{idx + 1}:{before_entry.hex()}->{after_entry.hex()}")
+    return ",".join(changes) or "none"
 
 
 def _normalize_sfdisk_layout(text: str) -> str:
@@ -513,11 +571,9 @@ def verify_mbr_and_gap_restored(
             and after_mbr[entry_end:510] == before_mbr[entry_end:510]
             and after_mbr[510:512] == before_mbr[510:512]
         )
-        # First 12 bytes of MBR partition entry = status(1) + chs_first(3) + type(1) + chs_last(3) + lba_start(4).
-        # Last 4 bytes = uint32 LE sector count.
-        # Note: chs_last (bytes 5..7) may legitimately stay exact or adjust when the end sector shrinks by 1
-        # only if CHS isn't already clamped at 0xFEFFFF. For Pop!_OS >8GiB disks CHS is clamped to FE FF FF.
-        # Strictly verify status, chs_first, type, chs_last, and lba_start unchanged; only allow sector count shrink.
+        # First 12 bytes = status(1) + chs_first(3) + type(1) + chs_last(3) + lba_start(4).
+        # Last 4 bytes = uint32 LE sector count. Every byte except the owned entry's
+        # sector count must stay exact; only a bounded sector-count shrink is allowed.
         before_entry = before_mbr[entry_off:entry_end]
         after_entry = after_mbr[entry_off:entry_end]
         before_sectors = int.from_bytes(before_entry[12:16], "little")
@@ -535,7 +591,12 @@ def verify_mbr_and_gap_restored(
         "embeddingGapRestored": actual["embeddingGapSha256"] == expected["embeddingGapSha256"],
     }
     if not all(checks.values()):
-        raise RuntimeError(f"MBR/embedding-gap restoration readback failed: {checks!r}")
+        before_mbr = bytes.fromhex(str(expected["mbrBeforeHex"]))
+        after_mbr = bytes.fromhex(str(actual["mbrBeforeHex"]))
+        tail_changes = _describe_mbr_tail_changes(before_mbr, after_mbr)
+        raise RuntimeError(
+            f"MBR/embedding-gap restoration readback failed: {checks!r} tailChanges={tail_changes}"
+        )
     return checks
 
 

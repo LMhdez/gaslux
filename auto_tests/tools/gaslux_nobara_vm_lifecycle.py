@@ -297,6 +297,7 @@ def parse_phase_receipt(
     serial_text: str,
     *,
     phase: str,
+    firmware: str = "uefi",
     expected_root_uuid: str | None = None,
     previous_boot_id: str | None = None,
 ) -> dict[str, str]:
@@ -384,15 +385,18 @@ def parse_phase_receipt(
         except ProbeRefusal as exc:
             raise LifecycleReceiptError(str(exc)) from exc
     elif phase == "ROLLBACK":
-        if fields.get("BOOTNEXT_CLEARED") != "true":
-            raise LifecycleReceiptError(
-                "Phase ROLLBACK missing BOOTNEXT_CLEARED=true "
-                f"(got {fields.get('BOOTNEXT_CLEARED')!r})"
-            )
-        if fields.get("WIN_BOOT_FIRST") != "true":
-            raise LifecycleReceiptError(
-                f"Phase ROLLBACK missing WIN_BOOT_FIRST=true (got {fields.get('WIN_BOOT_FIRST')!r})"
-            )
+        if firmware not in {"uefi", "bios"}:
+            raise LifecycleReceiptError(f"Phase ROLLBACK invalid firmware: {firmware!r}")
+        if firmware == "uefi":
+            if fields.get("BOOTNEXT_CLEARED") != "true":
+                raise LifecycleReceiptError(
+                    "Phase ROLLBACK missing BOOTNEXT_CLEARED=true "
+                    f"(got {fields.get('BOOTNEXT_CLEARED')!r})"
+                )
+            if fields.get("WIN_BOOT_FIRST") != "true":
+                raise LifecycleReceiptError(
+                    f"Phase ROLLBACK missing WIN_BOOT_FIRST=true (got {fields.get('WIN_BOOT_FIRST')!r})"
+                )
 
     return fields
 
@@ -2164,7 +2168,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         finally:
             c4.close()
         p4_text = p4_log.read_text(errors="replace")
-        parse_phase_receipt(p4_text, phase="ROLLBACK")
+        parse_phase_receipt(p4_text, phase="ROLLBACK", firmware="bios")
         require_positive_rollback_restored(p4_text)
 
         # Step 2: Host verifies ALL restored regions (0-439, 440-511, embedding gap) BEFORE uninstall!

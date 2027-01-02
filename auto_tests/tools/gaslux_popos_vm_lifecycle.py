@@ -697,6 +697,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "  grep -q '^GRUB_SERIAL_COMMAND=' /mnt/target/etc/default/grub || echo 'GRUB_SERIAL_COMMAND=\"serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1\"' >> /mnt/target/etc/default/grub\n"
             "  chroot /mnt/target update-grub\n"
             "  chroot /mnt/target systemctl enable serial-getty@ttyS0.service || true\n"
+            "  e2label \"$NEW_PART\" GASLUX_POPOS\n"
             "  sync\n"
             "  echo \"GASLUX_RECEIPT_INSTALL_ROOT_UUID=$(blkid -p -s UUID -o value \"$NEW_PART\" | tr '[:upper:]' '[:lower:]')\"\n"
             "fi\n"

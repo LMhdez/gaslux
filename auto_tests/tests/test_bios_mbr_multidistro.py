@@ -1234,16 +1234,17 @@ class PopOsExecutionPathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             raw = Path(td) / "popos.raw"
             code = bytes((i * 7 + 3) % 256 for i in range(440))
-            p1 = struct.pack("<B3sB3sII", 0x80, b"\x20\x21\x00", 0x07, b"\xfe\xff\xff", 2048, 2097152)
-            p2 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x27, b"\xfe\xff\xff", 2099200, 131072)
-            p3 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230272, 56489984)
+            # CHS values encoded by libparted with the Linux block-device 255/63 geometry.
+            p1 = struct.pack("<B3sB3sII", 0x80, b"\x20\x21\x00", 0x07, b"\xaa\x28\x82", 2048, 2097152)
+            p2 = struct.pack("<B3sB3sII", 0x00, b"\xaa\x29\x82", 0x27, b"\xd3\x09\x8a", 2099200, 131072)
+            p3 = struct.pack("<B3sB3sII", 0x00, b"\xd3\x0a\x8a", 0x83, b"\xfe\xff\xff", 2230272, 56489984)
             mbr = code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3 + bytes(16) + b"\x55\xaa"
             gap = b"\x00" * (2047 * 512)
             raw.write_bytes(mbr + gap)
             expected = capture_mbr_and_gap_digests(raw, first_part_sector=2048)
 
             # 1-sector shrink on owned p3 (Pop!_OS distinst rounding)
-            p3_shrunk1 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230272, 56489983)
+            p3_shrunk1 = struct.pack("<B3sB3sII", 0x00, b"\xd3\x0a\x8a", 0x83, b"\xfe\xff\xff", 2230272, 56489983)
             mbr_s1 = code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3_shrunk1 + bytes(16) + b"\x55\xaa"
             raw.write_bytes(mbr_s1 + gap)
 
@@ -1259,17 +1260,19 @@ class PopOsExecutionPathTests(unittest.TestCase):
                 )
             )
             # 2-sector shrink MUST be rejected.
-            p3_shrunk2 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230272, 56489982)
+            p3_shrunk2 = struct.pack("<B3sB3sII", 0x00, b"\xd3\x0a\x8a", 0x83, b"\xfe\xff\xff", 2230272, 56489982)
             raw.write_bytes(code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3_shrunk2 + bytes(16) + b"\x55\xaa" + gap)
             with self.assertRaises(RuntimeError):
                 verify_mbr_and_gap_restored(
                     raw, expected, owned_target_part_num=3, owned_target_max_shrink_sectors=1
                 )
             # Start/type/unowned/header/gap mutations MUST all be rejected even with shrink allowed.
-            p3_bad_start = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230273, 56489983)
-            p1_bad = struct.pack("<B3sB3sII", 0x80, b"\x20\x21\x00", 0x07, b"\xfe\xff\xff", 2048, 2097151)
+            p3_bad_start = struct.pack("<B3sB3sII", 0x00, b"\xd3\x0a\x8a", 0x83, b"\xfe\xff\xff", 2230273, 56489983)
+            p3_bad_chs = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230272, 56489983)
+            p1_bad = struct.pack("<B3sB3sII", 0x80, b"\x20\x21\x00", 0x07, b"\xaa\x28\x82", 2048, 2097151)
             for label, payload in (
                 ("p3-start", code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3_bad_start + bytes(16) + b"\x55\xaa" + gap),
+                ("p3-chs", code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3_bad_chs + bytes(16) + b"\x55\xaa" + gap),
                 ("p1-unowned", code + b"\x11\x22\x33\x44\x00\x00" + p1_bad + p2 + p3_shrunk1 + bytes(16) + b"\x55\xaa" + gap),
                 ("disk-sig", code + b"\x99\x22\x33\x44\x00\x00" + p1 + p2 + p3_shrunk1 + bytes(16) + b"\x55\xaa" + gap),
                 ("gap", mbr_s1 + b"\x01" + gap[1:]),
