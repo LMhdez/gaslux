@@ -2135,25 +2135,31 @@ def verify_bcd_cleanup_diff(
         if guid.casefold() not in manager_guids:
             if b_obj != a_obj:
                 token = guid.strip("{}").replace("-", "")[:8].lower()
-                detail = ""
-                if b_obj.get("values") != a_obj.get("values"):
-                    detail += "v"
-                b_children = set(b_obj.get("children", {}))
-                a_children = set(a_obj.get("children", {}))
-                if b_children != a_children:
-                    detail += "k"
-                else:
-                    differing = sum(
-                        1
-                        for key in b_children
-                        if b_obj.get("children", {}).get(key)
-                        != a_obj.get("children", {}).get(key)
-                    )
-                    if differing:
-                        detail += f"c{min(differing, 9)}"
+
+                def _first_diff_path(left: Any, right: Any) -> str:
+                    if left == right:
+                        return ""
+                    if not isinstance(left, dict) or not isinstance(right, dict):
+                        return "leaf"
+                    if left.get("values") != right.get("values"):
+                        return "values"
+                    left_children = left.get("children", {})
+                    right_children = right.get("children", {})
+                    for key in sorted(set(left_children) | set(right_children)):
+                        if key not in left_children or key not in right_children:
+                            return key
+                        nested = _first_diff_path(
+                            left_children[key], right_children[key]
+                        )
+                        if nested:
+                            return f"{key}_{nested}"
+                    return "unknown"
+
+                path = _first_diff_path(b_obj, a_obj)
+                safe_path = path.replace("{", "").replace("}", "").replace("-", "")[:24]
                 raise HarnessError(
-                    f"Unauthorized BCD modification in object {guid}",
-                    code=f"bcd_object_modified_{token}{detail}",
+                    f"Unauthorized BCD modification in object {guid}: {path}",
+                    code=f"bcd_object_modified_{token}_{safe_path}",
                 )
             continue
 
