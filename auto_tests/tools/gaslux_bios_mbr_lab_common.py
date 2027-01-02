@@ -233,7 +233,8 @@ def _rewrite_mbr_chs_for_block_device_geometry(
     Rewriting the fixture entries to the block-device geometry removes this host-file
     artifact so exact MBR preservation checks remain strict.
     """
-    data = bytearray(raw_disk.read_bytes()[:512])
+    with raw_disk.open("rb") as fh:
+        data = bytearray(fh.read(512))
     if len(data) != 512 or data[510:512] != b"\x55\xaa":
         raise RuntimeError(f"Invalid fixture MBR while aligning CHS geometry: {raw_disk}")
     for idx in range(4):
