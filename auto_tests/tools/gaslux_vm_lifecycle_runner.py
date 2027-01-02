@@ -5340,12 +5340,9 @@ def _extract_installer_iso_provenance(
         next(iter(embedded_records)) if len(embedded_records) == 1 else (None, None)
     )
 
+    raw_expected = (expected_source_commit or "").strip().lower()
     authorized_source_commit = (
-        (expected_source_commit or "").strip()
-        or (candidate_head or "").strip()
-        or (str(report.get("candidate_sha") or "").strip())
-        or (base_sha or "").strip()
-        or None
+        raw_expected if re.fullmatch(r"[0-9a-f]{40}", raw_expected) else None
     )
     commit_conflict = bool(
         candidate_head
