@@ -2161,6 +2161,7 @@ def verify_bcd_cleanup_diff(
                 if safe_path.startswith("description"):
                     b_type = _bcd_object_type(b_obj)
                     a_type = _bcd_object_type(a_obj)
+                    safe_path = "type"
                     type_detail = (
                         f"_from{b_type if b_type is not None else 0:x}"
                         f"_to{a_type if a_type is not None else 0:x}"
