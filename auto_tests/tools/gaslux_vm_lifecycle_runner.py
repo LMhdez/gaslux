@@ -2156,7 +2156,7 @@ def verify_bcd_cleanup_diff(
                     return "unknown"
 
                 path = _first_diff_path(b_obj, a_obj)
-                safe_path = path.replace("{", "").replace("}", "").replace("-", "")[:24]
+                safe_path = path.replace("{", "").replace("}", "").replace("-", "").lower()[:24]
                 raise HarnessError(
                     f"Unauthorized BCD modification in object {guid}: {path}",
                     code=f"bcd_object_modified_{token}_{safe_path}",
