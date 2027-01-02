@@ -1171,6 +1171,47 @@ function Start-GasluxProduct {
   }
   Send-Serial "GASLUX_PRODUCT_EXE_SHA256=$productSha"
 
+  # Clear stale HTTP cache so the product fetches fresh release metadata.
+  # Use RunDll32 to invoke the standard IE cache-clear API, plus manual
+  # directory deletion as a fallback.
+  try { Start-Process -FilePath 'RunDll32.exe' -ArgumentList 'InetCpl.cpl,ClearMyTracksByProcess 8' -Wait -NoNewWindow -ErrorAction SilentlyContinue } catch { }
+  try { Start-Process -FilePath 'RunDll32.exe' -ArgumentList 'InetCpl.cpl,ClearMyTracksByProcess 2' -Wait -NoNewWindow -ErrorAction SilentlyContinue } catch { }
+  foreach ($cacheRoot in @(
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\INetCache'),
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\INetCookies'),
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WebCache')
+  )) {
+    if (Test-Path -LiteralPath $cacheRoot) {
+      Get-ChildItem -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue
+      [IO.Directory]::CreateDirectory($cacheRoot) | Out-Null
+    }
+  }
+  try { Remove-Item -Recurse -Force -Path "$env:TEMP\*" -ErrorAction SilentlyContinue } catch { }
+  # Disable WinINet caching via registry.
+  try {
+    $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Cache'
+    if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+    Set-ItemProperty -Path $regPath -Name 'Persistent' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+  } catch { }
+  try { ipconfig /flushdns | Out-Null } catch { }
+  # Delete any cached ISO files from previous product runs so the product
+  # always downloads the published version instead of reusing a stale copy.
+  $seedRoot = Get-SeedDriveRoot
+  foreach ($cachedName in @('libertix-installer-bios.iso', 'libertix-installer-uefi.iso', 'gaslux-installer-bios.iso', 'gaslux-installer-uefi.iso', 'bios-live.iso')) {
+    $cachedPath = Join-Path $seedRoot $cachedName
+    if (Test-Path -LiteralPath $cachedPath) {
+      Remove-Item -LiteralPath $cachedPath -Force -ErrorAction SilentlyContinue
+    }
+  }
+  foreach ($tempName in @('bios-live.iso')) {
+    $tempPath = Join-Path $env:TEMP $tempName
+    if (Test-Path -LiteralPath $tempPath) {
+      Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+    }
+  }
+
   $automation = Join-Path $env:ProgramData 'Libertix\Automation'
   [IO.Directory]::CreateDirectory($automation) | Out-Null
   $configPath = Join-Path $automation 'gaslux-unattended.json'

@@ -35,7 +35,7 @@ public sealed class FilepoolTests
         Assert.IsTrue(local.RequiresCatalogSignature);
         Assert.IsFalse(local.IsDevelopmentMode);
         string hash = new('a', 64);
-        string expected = "http://127.0.0.1:18080/files/" + hash + "/mint.iso";
+        string expected = "http://127.0.0.1:18080/files/" + hash + "/mint.iso?cb=" + hash;
         Assert.AreEqual(expected, local.ResolveArtifactUrl("https://example.com/upstream.iso", "mint.iso", hash));
         Assert.AreEqual(expected, local.ResolveArtifactUrl("mint.iso", "mint.iso", hash));
         Assert.ThrowsException<InvalidOperationException>(() =>

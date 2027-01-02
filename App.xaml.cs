@@ -77,6 +77,11 @@ namespace Libertix
                 }
                 return accepted;
             });
+            // Disable HTTP caching so release metadata is always fetched fresh.
+            System.Net.WebRequest.DefaultCachePolicy = new System.Net.Cache.HttpRequestCachePolicy(
+                System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
+            System.Net.HttpWebRequest.DefaultCachePolicy = new System.Net.Cache.HttpRequestCachePolicy(
+                System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore);
             ApplicationLogger.Initialize();
             if (permissionChoices.ContainsValue(false))
             {
@@ -286,11 +291,10 @@ namespace Libertix
                     Build.MetadataBaseUrl,
                     StringComparison.OrdinalIgnoreCase);
             if (options.Unattended != null &&
-                !Filepool.IsDevelopmentMode &&
-                !usesPublishedDevelopmentChannel)
+                !Build.AllowsUnattendedFilepool(Filepool))
             {
                 RejectInvalidStartupOptions(
-                    "Unattended mode requires a development build channel or " +
+                    "Unattended mode requires an approved published build channel or " +
                     "an explicit development filepool URL.");
                 return false;
             }

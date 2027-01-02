@@ -170,6 +170,56 @@ namespace Libertix.Tests
         }
 
         [TestMethod]
+        public void PublishedStableVersionFromReleaseConfigSelectsMainChannel()
+        {
+            string configPath = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "TestData", "release-config.json");
+            using (JsonDocument document = JsonDocument.Parse(File.ReadAllText(configPath)))
+            {
+                string version = document.RootElement
+                    .GetProperty("mainRelease").GetProperty("version").GetString();
+                Assert.IsFalse(string.IsNullOrWhiteSpace(version));
+                ApplicationBuild build = ApplicationBuild.Parse(version);
+                Assert.AreEqual("main", build.Channel);
+                Assert.IsTrue(build.RequiresPublishedVersionCheck);
+                Assert.IsFalse(build.AllowsDevelopmentFilepoolOverride);
+                Assert.AreEqual(
+                    "https://lmhdez.github.io/gaslux/main/v2/catalog.json",
+                    FilepoolConfig.ForBuild(build).CatalogUrl);
+            }
+        }
+
+        [TestMethod]
+        public void UnattendedModeAcceptsThePublishedReleaseChannelOnly()
+        {
+            string configPath = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "TestData", "release-config.json");
+            string stableVersion = JsonDocument.Parse(File.ReadAllText(configPath))
+                .RootElement.GetProperty("mainRelease").GetProperty("version").GetString();
+            ApplicationBuild stable = ApplicationBuild.Parse(stableVersion);
+            FilepoolConfig stableOfficial = FilepoolConfig.ForBuild(stable);
+            Assert.IsTrue(stable.AllowsUnattendedFilepool(stableOfficial));
+
+            ApplicationBuild development = ApplicationBuild.Parse("dev_a881918");
+            Assert.IsTrue(development.AllowsUnattendedFilepool(
+                FilepoolConfig.ForBuild(development)));
+
+            string directory = Path.Combine(
+                Path.GetTempPath(), "gaslux-filepool-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                Assert.IsFalse(stable.AllowsUnattendedFilepool(
+                    stableOfficial.WithLocalDirectory(
+                        directory, skipWebCatalogComparison: false)));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void RelativeArtifactUrlStaysOnConfiguredFilepool()
         {
             Assert.IsTrue(FilepoolConfig.TryCreate(

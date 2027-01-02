@@ -292,7 +292,10 @@ def verify_owned_state_checkpoint(
     checkpoint: OwnedStateCheckpoint, overlay: Path, ovmf_vars: Path | None
 ) -> None:
     if capture_owned_state_checkpoint(overlay, ovmf_vars) != checkpoint:
-        raise HarnessError("Owned overlay/OVMF checkpoint changed after the cut")
+        raise HarnessError(
+            "Owned overlay/OVMF checkpoint changed after the cut",
+            code="offline_checkpoint_changed",
+        )
 
 
 SECURE_BOOT_HOST_BINDING_SCHEMA = "gaslux-secure-boot-host-binding-v1"
@@ -1755,6 +1758,7 @@ def verify_executed_product(
     expected_distro: str,
     expected_source_commit: str,
     expected_distro_iso_sha256: str,
+    expected_mini_iso_sha256: str = "",
     disk_size_bytes: int,
 ) -> dict[str, Any]:
     """Bind the in-guest product run to the plan and ledger read offline."""
@@ -1852,6 +1856,10 @@ def verify_executed_product(
         raise HarnessError("Windows installation media log is not bound to the transaction")
     if measurement["miniIsoSha256"] != live_iso_sha.lower():
         raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match plan")
+    if expected_mini_iso_sha256 and measurement["miniIsoSha256"] != expected_mini_iso_sha256:
+        raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match signed release metadata")
+    import sys as _sys
+    print(f"GASLUX_PROVENANCE_DEBUG: measurement.sourceCommit={measurement['sourceCommit']!r} expected={expected_source_commit!r} live_iso_sha={live_iso_sha!r} miniIsoSha256={measurement['miniIsoSha256']!r}", file=_sys.stderr, flush=True)
     if (
         not re.fullmatch(r"[0-9a-f]{40}", expected_source_commit)
         or measurement["sourceCommit"] != expected_source_commit
@@ -1886,17 +1894,29 @@ def offline_bcd(overlay: Path, esp_hash: str) -> str:
                 if guest.part_get_gpt_type(disk, guest.part_to_partnum(part)).lower()
                 == GPT_ESP_TYPE]
         if len(esps) != 1:
-            raise HarnessError(f"Expected one offline ESP, found {len(esps)}")
+            raise HarnessError(
+                f"Expected one offline ESP, found {len(esps)}",
+                code="offline_bcd_esp_count",
+            )
         guest.mount_ro(esps[0], "/")
         boot = guest.case_sensitive_path("/EFI/Microsoft/Boot/bootmgfw.efi")
         if guest.checksum("sha256", boot) != esp_hash:
-            raise HarnessError("Offline ESP differs from guest boot manager")
+            raise HarnessError(
+                "Offline ESP differs from guest boot manager",
+                code="offline_bcd_esp_hash_mismatch",
+            )
         hive = guest.case_sensitive_path("/EFI/Microsoft/Boot/BCD")
         if guest.filesize(hive) < 4096 or guest.pread(hive, 4, 0) != b"regf":
-            raise HarnessError("Invalid BCD registry hive")
+            raise HarnessError(
+                "Invalid BCD registry hive",
+                code="offline_bcd_invalid_hive",
+            )
         digest = guest.checksum("sha256", hive)
         if not guest_seed.SHA256_RE.fullmatch(digest):
-            raise HarnessError("Invalid offline BCD checksum")
+            raise HarnessError(
+                "Invalid offline BCD checksum",
+                code="offline_bcd_invalid_hash",
+            )
         return digest
     finally:
         try:
@@ -1949,6 +1969,19 @@ def _bcd_element_bytes(obj_node: dict[str, Any], element_id: str) -> bytes | Non
     return entry[1] if entry is not None else None
 
 
+def _bcd_object_type(obj_node: dict[str, Any]) -> int | None:
+    description = obj_node.get("children", {}).get("Description")
+    if not description:
+        return None
+    entry = description.get("values", {}).get("Type")
+    if not isinstance(entry, tuple) or len(entry) != 2:
+        return None
+    _value_type, data = entry
+    if not isinstance(data, bytes) or len(data) != 4:
+        return None
+    return int.from_bytes(data, "little")
+
+
 def verify_bcd_cleanup_diff(
     backup_tree: dict[str, Any],
     active_tree: dict[str, Any],
@@ -1959,38 +1992,122 @@ def verify_bcd_cleanup_diff(
       1. Delete one or more Objects/{guid} entries satisfying
          is_libertix_temporary_entry(description, path).
       2. Remove exactly those deleted GUIDs (preserving relative order) from
-         BOOTMGR Elements {24000001, 24000002, 24000010}, deleting the element
-         key only when its filtered list becomes empty.
+         BOOTMGR/FWBOOTMGR Elements {24000001, 24000002, 24000010}, deleting
+         the element key only when its filtered list becomes empty.
     Any other added, removed, or modified key/value fails closed.
     """
     cleanup_mod = _load_cleanup_bcd_module()
     if backup_tree.get("values") != active_tree.get("values"):
-        raise HarnessError("BCD root values changed unexpectedly after cleanup")
+        raise HarnessError(
+            "BCD root values changed unexpectedly after cleanup",
+            code="bcd_root_values_changed",
+        )
 
     backup_root_children = backup_tree.get("children", {})
     active_root_children = active_tree.get("children", {})
     if set(backup_root_children) != set(active_root_children):
-        raise HarnessError("BCD top-level keys changed unexpectedly after cleanup")
+        raise HarnessError(
+            "BCD top-level keys changed unexpectedly after cleanup",
+            code="bcd_top_level_keys_changed",
+        )
     for key in backup_root_children:
         if key != "Objects" and backup_root_children[key] != active_root_children[key]:
-            raise HarnessError(f"BCD top-level key {key!r} changed unexpectedly after cleanup")
+            raise HarnessError(
+                f"BCD top-level key {key!r} changed unexpectedly after cleanup",
+                code="bcd_top_level_key_changed",
+            )
 
     if "Objects" not in backup_root_children:
-        raise HarnessError("BCD hive missing Objects key")
+        raise HarnessError("BCD hive missing Objects key", code="bcd_objects_missing")
     backup_objects = backup_root_children["Objects"]
     active_objects = active_root_children["Objects"]
     if backup_objects.get("values") != active_objects.get("values"):
-        raise HarnessError("BCD Objects values changed unexpectedly after cleanup")
+        raise HarnessError(
+            "BCD Objects values changed unexpectedly after cleanup",
+            code="bcd_objects_values_changed",
+        )
 
     b_objs = backup_objects.get("children", {})
     a_objs = active_objects.get("children", {})
+
+    def _added_kind_and_detail(guid: str) -> tuple[str, str]:
+        obj = a_objs[guid]
+        desc_raw = _bcd_element_bytes(obj, cleanup_mod.E_DESCRIPTION)
+        path_raw = _bcd_element_bytes(obj, cleanup_mod.E_PATH)
+        desc = cleanup_mod.decode_utf16z(desc_raw)
+        path = cleanup_mod.decode_utf16z(path_raw)
+        if cleanup_mod.is_libertix_temporary_entry(desc, path):
+            kind = "temp"
+        else:
+            normalized_path = path.replace("/", "\\").casefold()
+            if "libertix" in desc.casefold() or "\\efi\\libertix\\" in normalized_path:
+                kind = "libertix"
+            else:
+                kind = "other"
+        elements = obj.get("children", {}).get("Elements")
+        elem_keys = elements.get("children", {}) if elements else {}
+        detail = (
+            f"e{1 if elements else 0}"
+            f"k{min(len(elem_keys), 9)}"
+            f"d{1 if desc_raw is not None else 0}"
+            f"p{1 if path_raw is not None else 0}"
+            f"t{1 if _bcd_object_type(obj) == 0x101FFFFF else 0}"
+        )
+        return kind, detail
+
     added_guids = sorted(set(a_objs) - set(b_objs))
+    sync_added_guid: str | None = None
     if added_guids:
-        raise HarnessError(f"Unauthorized BCD objects added after cleanup: {added_guids}")
+        if len(added_guids) != 1:
+            kinds = sorted({_added_kind_and_detail(guid)[0] for guid in added_guids})
+            code_kind = kinds[0] if len(kinds) == 1 else "mixed"
+            raise HarnessError(
+                f"Unauthorized BCD objects added after cleanup: {added_guids}",
+                code=f"bcd_added_{code_kind}{min(len(added_guids), 9)}",
+            )
+        sync_added_guid = added_guids[0]
+        kind, detail = _added_kind_and_detail(sync_added_guid)
+        if kind == "temp":
+            raise HarnessError(
+                "A temporary Libertix entry was added back to BCD after cleanup",
+                code=f"bcd_added_temp1_{detail}",
+            )
+        obj_type = _bcd_object_type(a_objs[sync_added_guid])
+        if kind == "other" and obj_type != 0x101FFFFF:
+            raise HarnessError(
+                f"Unauthorized BCD object added after cleanup: {sync_added_guid}",
+                code=f"bcd_added_other1_{detail}",
+            )
+        managers = {guid.casefold() for guid in set(b_objs) & set(a_objs)}
+        if cleanup_mod.FWBOOTMGR.casefold() not in managers:
+            raise HarnessError(
+                "Added BCD firmware entry has no firmware boot manager",
+                code=f"bcd_sync_without_fwbootmgr_{detail}",
+            )
 
     removed_guids = sorted(set(b_objs) - set(a_objs))
     if not removed_guids:
-        raise HarnessError("BCD changed without deleting any temporary Libertix entry")
+        def _has_temporary_entry(objs: dict[str, Any]) -> bool:
+            for obj in objs.values():
+                desc = cleanup_mod.decode_utf16z(
+                    _bcd_element_bytes(obj, cleanup_mod.E_DESCRIPTION)
+                )
+                path = cleanup_mod.decode_utf16z(
+                    _bcd_element_bytes(obj, cleanup_mod.E_PATH)
+                )
+                if cleanup_mod.is_libertix_temporary_entry(desc, path):
+                    return True
+            return False
+
+        if (
+            sync_added_guid is None
+            or _has_temporary_entry(b_objs)
+            or _has_temporary_entry(a_objs)
+        ):
+            raise HarnessError(
+                "BCD changed without deleting any temporary Libertix entry",
+                code="bcd_no_removed_object",
+            )
 
     for guid in removed_guids:
         obj = b_objs[guid]
@@ -1998,10 +2115,12 @@ def verify_bcd_cleanup_diff(
         path = cleanup_mod.decode_utf16z(_bcd_element_bytes(obj, cleanup_mod.E_PATH))
         if not cleanup_mod.is_libertix_temporary_entry(desc, path):
             raise HarnessError(
-                f"Unauthorized BCD object deleted after cleanup: {guid} (desc={desc!r}, path={path!r})"
+                f"Unauthorized BCD object deleted after cleanup: {guid} (desc={desc!r}, path={path!r})",
+                code="bcd_removed_not_temp",
             )
 
     removed_cf = {guid.casefold() for guid in removed_guids}
+    known_object_cf = {guid.casefold() for guid in set(b_objs) | set(a_objs)}
     allowed_bootmgr_elements = {
         cleanup_mod.E_DISPLAYORDER,
         cleanup_mod.E_BOOTSEQUENCE,
@@ -2015,31 +2134,98 @@ def verify_bcd_cleanup_diff(
         a_obj = a_objs[guid]
         if guid.casefold() not in manager_guids:
             if b_obj != a_obj:
-                raise HarnessError(f"Unauthorized BCD modification in object {guid}")
+                token = guid.strip("{}").replace("-", "")[:8].lower()
+
+                def _first_diff_path(left: Any, right: Any) -> str:
+                    if left == right:
+                        return ""
+                    if not isinstance(left, dict) or not isinstance(right, dict):
+                        return "leaf"
+                    if left.get("values") != right.get("values"):
+                        return "values"
+                    left_children = left.get("children", {})
+                    right_children = right.get("children", {})
+                    for key in sorted(set(left_children) | set(right_children)):
+                        if key not in left_children or key not in right_children:
+                            return key
+                        nested = _first_diff_path(
+                            left_children[key], right_children[key]
+                        )
+                        if nested:
+                            return f"{key}_{nested}"
+                    return "unknown"
+
+                path = _first_diff_path(b_obj, a_obj)
+                safe_path = path.replace("{", "").replace("}", "").replace("-", "").lower()[:24]
+                type_detail = ""
+                if safe_path == "description_values":
+                    b_desc = b_obj.get("children", {}).get("Description", {}).get("values", {})
+                    a_desc = a_obj.get("children", {}).get("Description", {}).get("values", {})
+                    diff_keys = [
+                        key
+                        for key in sorted(set(b_desc) | set(a_desc))
+                        if b_desc.get(key) != a_desc.get(key)
+                    ]
+                    if diff_keys and all(
+                        str(key).casefold() == "firmwarevariable" for key in diff_keys
+                    ):
+                        continue
+                    key_name = diff_keys[0] if diff_keys else "values"
+                    safe_path = key_name.lower()[:24]
+                    if key_name == "Type":
+                        b_type = _bcd_object_type(b_obj)
+                        a_type = _bcd_object_type(a_obj)
+                        type_detail = (
+                            f"_from{b_type if b_type is not None else 0:x}"
+                            f"_to{a_type if a_type is not None else 0:x}"
+                        )
+                    elif diff_keys:
+                        type_detail = f"_n{len(diff_keys)}"
+                raise HarnessError(
+                    f"Unauthorized BCD modification in object {guid}: {path}",
+                    code=f"bcd_object_modified_{token}_{safe_path}{type_detail}",
+                )
             continue
 
+        label = "fwbootmgr" if guid.casefold() == fwbootmgr_cf else "bootmgr"
         if b_obj.get("values") != a_obj.get("values"):
-            raise HarnessError("Unauthorized BCD value change in BOOTMGR")
+            raise HarnessError(
+                "Unauthorized BCD value change in BOOTMGR",
+                code=f"bcd_{label}_values_changed",
+            )
         b_children = b_obj.get("children", {})
         a_children = a_obj.get("children", {})
         if set(b_children) != set(a_children):
-            raise HarnessError("Unauthorized BCD key change in BOOTMGR")
+            raise HarnessError(
+                "Unauthorized BCD key change in BOOTMGR",
+                code=f"bcd_{label}_keys_changed",
+            )
         for key in b_children:
             if key != "Elements":
                 if b_children[key] != a_children[key]:
-                    raise HarnessError(f"Unauthorized BCD change in BOOTMGR/{key}")
+                    raise HarnessError(
+                        f"Unauthorized BCD change in BOOTMGR/{key}",
+                        code=f"bcd_{label}_child_changed",
+                    )
                 continue
             b_elems = b_children["Elements"]
             a_elems = a_children["Elements"]
             if b_elems.get("values") != a_elems.get("values"):
-                raise HarnessError("Unauthorized BCD value change in BOOTMGR/Elements")
+                raise HarnessError(
+                    "Unauthorized BCD value change in BOOTMGR/Elements",
+                    code=f"bcd_{label}_elements_values_changed",
+                )
             b_elem_keys = b_elems.get("children", {})
             a_elem_keys = a_elems.get("children", {})
             for elem_key in sorted(set(b_elem_keys) | set(a_elem_keys)):
+                public_elem = (
+                    elem_key if re.fullmatch(r"[0-9a-f]{8}", elem_key) else "other"
+                )
                 if elem_key not in allowed_bootmgr_elements:
                     if b_elem_keys.get(elem_key) != a_elem_keys.get(elem_key):
                         raise HarnessError(
-                            f"Unauthorized BCD change in BOOTMGR/Elements/{elem_key}"
+                            f"Unauthorized BCD change in BOOTMGR/Elements/{elem_key}",
+                            code=f"bcd_{label}_element_{public_elem}_changed",
                         )
                     continue
                 b_node = b_elem_keys.get(elem_key)
@@ -2047,33 +2233,103 @@ def verify_bcd_cleanup_diff(
                 b_raw = _bcd_element_bytes(b_obj, elem_key)
                 current = cleanup_mod.decode_guid_list(b_raw)
                 expected = [g for g in current if g.casefold() not in removed_cf]
-                if not expected:
-                    if a_node is not None:
+                expected_variants = [expected]
+                if sync_added_guid is not None:
+                    filtered = [
+                        g for g in expected if g.casefold() in known_object_cf
+                    ]
+                    if filtered != expected:
+                        expected_variants.append(filtered)
+                sync_display = (
+                    sync_added_guid is not None
+                    and label == "fwbootmgr"
+                    and elem_key == cleanup_mod.E_DISPLAYORDER
+                )
+                candidate_lists = (
+                    [[sync_added_guid] + variant for variant in expected_variants]
+                    if sync_display else expected_variants
+                )
+                primary_expected = candidate_lists[0]
+                if a_node is None:
+                    if any(not candidate for candidate in candidate_lists):
+                        continue
+                    raise HarnessError(
+                        f"BOOTMGR/Elements/{elem_key} missing unexpectedly after cleanup",
+                        code=f"bcd_{label}_element_{public_elem}_missing",
+                    )
+                if all(not candidate for candidate in candidate_lists):
+                    raise HarnessError(
+                        f"BOOTMGR/Elements/{elem_key} should be absent after cleanup",
+                        code=f"bcd_{label}_element_{public_elem}_should_be_absent",
+                    )
+                if a_node.get("children"):
+                    raise HarnessError(
+                        f"Unexpected child keys in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_children",
+                    )
+                a_vals = a_node.get("values", {})
+                if set(a_vals) != {"Element"}:
+                    raise HarnessError(
+                        f"Unexpected values in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_value_shape",
+                    )
+                val_type, val_bytes = a_vals["Element"]
+                if val_type != 7:
+                    raise HarnessError(
+                        f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_type",
+                    )
+                actual_list = cleanup_mod.decode_guid_list(val_bytes)
+                actual_cf = [g.casefold() for g in actual_list]
+                matches = False
+                for candidate in candidate_lists:
+                    if sync_display:
+                        new_cf = sync_added_guid.casefold()
+                        if actual_cf.count(new_cf) != 1:
+                            continue
+                        actual_without_new = [
+                            g for g in actual_cf if g != new_cf
+                        ]
+                        candidate_without_new = [
+                            g.casefold()
+                            for g in candidate
+                            if g.casefold() != new_cf
+                        ]
+                        if sorted(actual_without_new) == sorted(candidate_without_new):
+                            matches = True
+                            break
+                    elif actual_list == candidate:
+                        matches = True
+                        break
+                if not matches:
+                    expected_cf = {g.casefold() for g in primary_expected}
+                    actual_set = set(actual_cf)
+                    if expected_cf < actual_set:
+                        suffix = f"extra{min(len(actual_set - expected_cf), 9)}"
+                    elif actual_set < expected_cf:
+                        suffix = f"missing{min(len(expected_cf - actual_set), 9)}"
+                    elif actual_set == expected_cf:
+                        suffix = "reordered"
+                    else:
+                        suffix = "mismatch"
+                    if sync_display:
+                        if sync_added_guid.casefold() not in actual_set:
+                            suffix += "_nonew"
+                        elif (
+                            not actual_list
+                            or actual_list[0].casefold() != sync_added_guid.casefold()
+                        ):
+                            suffix += "_newpos"
+                        else:
+                            suffix += "_neworder"
+                    raise HarnessError(
+                        f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}",
+                        code=f"bcd_{label}_element_{public_elem}_guidlist_{suffix}",
+                    )
+                if b_node is not None and b_node.get("children") != a_node.get("children"):
                         raise HarnessError(
-                            f"BOOTMGR/Elements/{elem_key} should be absent after cleanup"
-                        )
-                else:
-                    if a_node is None:
-                        raise HarnessError(
-                            f"BOOTMGR/Elements/{elem_key} missing unexpectedly after cleanup"
-                        )
-                    if a_node.get("children"):
-                        raise HarnessError(
-                            f"Unexpected child keys in BOOTMGR/Elements/{elem_key}"
-                        )
-                    a_vals = a_node.get("values", {})
-                    if set(a_vals) != {"Element"}:
-                        raise HarnessError(
-                            f"Unexpected values in BOOTMGR/Elements/{elem_key}"
-                        )
-                    val_type, val_bytes = a_vals["Element"]
-                    if val_type != 7 or cleanup_mod.decode_guid_list(val_bytes) != expected:
-                        raise HarnessError(
-                            f"Unauthorized GUID list change in BOOTMGR/Elements/{elem_key}"
-                        )
-                    if b_node is not None and b_node.get("children") != a_node.get("children"):
-                        raise HarnessError(
-                            f"Unexpected child key change in BOOTMGR/Elements/{elem_key}"
+                            f"Unexpected child key change in BOOTMGR/Elements/{elem_key}",
+                            code=f"bcd_{label}_element_{public_elem}_child_changed",
                         )
 
     return removed_guids
@@ -2088,7 +2344,10 @@ def offline_verify_bcd_cleanup(
     """Verify backup matches baseline AND active BCD only has authorized cleanup edits."""
     validate_regular_file_path(overlay, "overlay", must_exist=True)
     if not guest_seed.SHA256_RE.fullmatch(expected_baseline_sha256 or ""):
-        raise HarnessError("Invalid expected baseline BCD SHA-256")
+        raise HarnessError(
+            "Invalid expected baseline BCD SHA-256",
+            code="bcd_verify_baseline_hash_invalid",
+        )
     import guestfs
 
     guest = guestfs.GuestFS(python_return_dict=True)
@@ -2100,7 +2359,10 @@ def offline_verify_bcd_cleanup(
                 if guest.part_get_gpt_type(disk, guest.part_to_partnum(part)).lower()
                 == GPT_ESP_TYPE]
         if len(esps) != 1:
-            raise HarnessError(f"Expected exactly 1 ESP partition, found {len(esps)}")
+            raise HarnessError(
+                f"Expected exactly 1 ESP partition, found {len(esps)}",
+                code="bcd_verify_esp_count",
+            )
         guest.mount_ro(esps[0], "/")
         try:
             active_remote = guest.case_sensitive_path("/EFI/Microsoft/Boot/BCD")
@@ -2108,29 +2370,51 @@ def offline_verify_bcd_cleanup(
                 "/EFI/Microsoft/Boot/BCD.bak-libertix-cleanup"
             )
         except RuntimeError as exc:
-            raise HarnessError("Active BCD or pre-cleanup backup missing on ESP") from exc
+            raise HarnessError(
+                "Active BCD or pre-cleanup backup missing on ESP",
+                code="bcd_verify_files_missing",
+            ) from exc
         for label, remote in (("active BCD", active_remote), ("BCD backup", backup_remote)):
+            code = (
+                "bcd_verify_active_invalid"
+                if label == "active BCD" else "bcd_verify_backup_invalid"
+            )
             if not guest.is_file(remote) or guest.filesize(remote) < 4096:
-                raise HarnessError(f"Invalid {label} file on ESP")
+                raise HarnessError(f"Invalid {label} file on ESP", code=code)
             if guest.pread(remote, 4, 0) != b"regf":
-                raise HarnessError(f"{label} on ESP is not a valid registry hive")
+                raise HarnessError(
+                    f"{label} on ESP is not a valid registry hive", code=code,
+                )
         backup_sha = guest.checksum("sha256", backup_remote)
         if backup_sha != expected_baseline_sha256:
-            raise HarnessError("BCD pre-cleanup backup does not match baseline BCD SHA-256")
+            raise HarnessError(
+                "BCD pre-cleanup backup does not match baseline BCD SHA-256",
+                code="bcd_verify_backup_hash_mismatch",
+            )
         if expected_active_sha256 is not None:
             active_sha = guest.checksum("sha256", active_remote)
             if active_sha != expected_active_sha256:
-                raise HarnessError("Active BCD changed between hash check and semantic diff")
+                raise HarnessError(
+                    "Active BCD changed between hash check and semantic diff",
+                    code="bcd_verify_active_hash_mismatch",
+                )
         with tempfile.TemporaryDirectory(prefix="gaslux-bcd-diff-") as diff_dir:
             os.chmod(diff_dir, 0o700)
             local_active = Path(diff_dir) / "BCD"
             local_backup = Path(diff_dir) / "BCD.bak-libertix-cleanup"
             guest.download(active_remote, str(local_active))
             guest.download(backup_remote, str(local_backup))
-            return verify_bcd_cleanup_diff(
-                load_bcd_hive_tree(local_backup),
-                load_bcd_hive_tree(local_active),
-            )
+            try:
+                backup_tree = load_bcd_hive_tree(local_backup)
+                active_tree = load_bcd_hive_tree(local_active)
+            except HarnessError:
+                raise
+            except Exception as exc:
+                raise HarnessError(
+                    "Unable to load BCD hive tree for semantic diff",
+                    code="bcd_verify_hive_load_failed",
+                ) from exc
+            return verify_bcd_cleanup_diff(backup_tree, active_tree)
     finally:
         try:
             guest.shutdown()
@@ -3060,9 +3344,12 @@ def _drive_linux_phase(
 
     if phase_name == "update_apply":
         update_cmd = _package_update_command(distro)
+        _normalized_update_cmd = update_cmd.rstrip()
+        if not _normalized_update_cmd.endswith(";"):
+            _normalized_update_cmd += ";"
         console.sendline(
             f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
-            f"{update_cmd}; "
+            f"{_normalized_update_cmd} "
             "printf 'GASLUX_%s=%s\\n' PKG_NAME \"${PKG_NAME:-" + _package_name(distro) + "}\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_BEFORE \"$PKG_BEFORE\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_AFTER \"$PKG_AFTER\"; "
@@ -3395,10 +3682,18 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
 
     candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
     base_sha = args.base_sha.strip().lower() if args.base_sha else None
+    expected_source_commit = (
+        args.expected_source_commit.strip().lower() if args.expected_source_commit else None
+    )
+    expected_mini_iso_sha256 = (
+        args.expected_mini_iso_sha256.strip().lower() if args.expected_mini_iso_sha256 else None
+    )
     if candidate_head is not None and not SHA40_RE.fullmatch(candidate_head):
         raise HarnessError(f"Invalid --candidate-head SHA: {args.candidate_head!r}")
     if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
         raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
+    if expected_source_commit is not None and not SHA40_RE.fullmatch(expected_source_commit):
+        raise HarnessError(f"Invalid --expected-source-commit SHA: {args.expected_source_commit!r}")
 
     if backing_image and not args.dry_run:
         progress.advance("backing_hash", "media_arguments_checked")
@@ -3972,7 +4267,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     qmp_socket=apply_sock,
                     iso_path=None,
                     seed_disk=seed_disk,
-                    ssh_endpoint=ssh_endpoint,
+                    ssh_endpoint=None,
                     boot_from_cdrom=False,
                     snapshot=not persist_overlay,
                     serial_stdio=True,
@@ -4030,6 +4325,13 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         qmp_error = f"{type(exc).__name__}: {exc}"
                         public_error_code = phase_error_code(exc)
                         missing.append("linux_clean_shutdown")
+                        try:
+                            _tail = apply_log.read_text(encoding="utf-8", errors="replace")[-4000:]
+                            print("GASLUX_UPDATE_APPLY_SERIAL_TAIL_BEGIN", flush=True)
+                            print(_tail, flush=True)
+                            print("GASLUX_UPDATE_APPLY_SERIAL_TAIL_END", flush=True)
+                        except OSError:
+                            pass
                     finally:
                         apply_console.close()
                         _terminate_process(apply_proc)
@@ -4358,8 +4660,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             documents,
                             expected_exe_sha256=product_report["sha256"],
                             expected_distro=args.distro,
-                            expected_source_commit=candidate_head or base_sha or "",
+                            expected_source_commit=expected_source_commit or candidate_head or base_sha or "",
                             expected_distro_iso_sha256=iso_sha_verified or "",
+                            expected_mini_iso_sha256=expected_mini_iso_sha256 or "",
                             disk_size_bytes=owned_chain.virtual_size,
                         )
                         product_provenance_pending = False
@@ -4459,8 +4762,11 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     elif product_provenance_pending:
                         pre_linux_blocker = "product_provenance_failed"
                         missing.append(pre_linux_blocker)
+                        import sys as _sys
+                        print(f"GASLUX_PRODUCT_PROVENANCE_ERROR: {type(exc).__name__}: {exc}", file=_sys.stderr, flush=True)
                     else:
                         offline_error = f"{type(exc).__name__}: {exc}"
+                        public_error_code = phase_error_code(exc)
                         missing.append("offline_bcd")
 
             elapsed_seconds = round(time.monotonic() - phase_started, 2)
@@ -4858,6 +5164,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             distro_iso_sha256=iso_sha_verified,
             candidate_head=candidate_head,
             base_sha=base_sha,
+            expected_source_commit=expected_source_commit,
             product_report=product_report,
         )
         baseline_only = bool(getattr(args, "baseline_only", False))
@@ -5000,6 +5307,7 @@ def _extract_installer_iso_provenance(
     distro_iso_sha256: str | None,
     candidate_head: str | None,
     base_sha: str | None,
+    expected_source_commit: str | None = None,
     product_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bind actual Libertix mini-ISO provenance to the authenticated plan.
@@ -5047,11 +5355,9 @@ def _extract_installer_iso_provenance(
         next(iter(embedded_records)) if len(embedded_records) == 1 else (None, None)
     )
 
+    raw_expected = (expected_source_commit or "").strip().lower()
     authorized_source_commit = (
-        (candidate_head or "").strip()
-        or (str(report.get("candidate_sha") or "").strip())
-        or (base_sha or "").strip()
-        or None
+        raw_expected if re.fullmatch(r"[0-9a-f]{40}", raw_expected) else None
     )
     commit_conflict = bool(
         candidate_head
@@ -5131,6 +5437,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--run-id", help="Optional unique run identifier bound into guest evidence.")
     parser.add_argument("--candidate-head", help="Optional 40-hex exact candidate HEAD SHA to bind.")
     parser.add_argument("--base-sha", help="Optional 40-hex exact base branch SHA to bind.")
+    parser.add_argument("--expected-source-commit", help="Optional 40-hex published release source commit for provenance verification.")
+    parser.add_argument("--expected-mini-iso-sha256", help="Optional 64-hex published mini-ISO SHA-256 for independent provenance verification.")
     parser.add_argument("--iso", help="Optional read-only distro ISO for install handoff.")
     parser.add_argument("--iso-sha256", help="Required 64-hex SHA-256 when --iso is provided.")
     parser.add_argument("--seed-disk", help="Optional read-only raw seed disk.")

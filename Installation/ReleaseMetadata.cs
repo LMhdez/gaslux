@@ -86,6 +86,16 @@ namespace Libertix.Installation
             Timeout = Timeout.InfiniteTimeSpan
         };
 
+        static ReleaseMetadataClient()
+        {
+            SharedHttpClient.DefaultRequestHeaders.CacheControl =
+                new System.Net.Http.Headers.CacheControlHeaderValue
+                {
+                    NoCache = true,
+                    NoStore = true
+                };
+        }
+
         public static async Task<ReleaseCheckResult> CheckAsync(
             ApplicationBuild build,
             FilepoolConfig filepool)
@@ -179,7 +189,7 @@ namespace Libertix.Installation
             CancellationToken cancellationToken)
         {
             using (HttpResponseMessage response = await SharedHttpClient.GetAsync(
-                url,
+                url + "?cb=" + Guid.NewGuid().ToString("N"),
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken))
             {

@@ -196,6 +196,47 @@ def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> N
     assert dev_catalog["artifacts"]["support"]["aria2Archive"]["url"] == "aria2-64.zip"
 
 
+def test_lifecycle_product_and_harness_select_the_same_stable_channel(tmp_path: Path) -> None:
+    """Regression: the lifecycle product must not keep the dev placeholder.
+
+    A product stamped dev_0000000 selects the dev channel and a stale dev
+    mini-ISO, while the harness verifies the signed main release metadata.
+    The product build must stamp release-config.json's mainRelease.version and
+    the harness must verify that same signed channel and version.
+    """
+    module = load_script("generate_release_metadata_channel", "generate-release-metadata.py")
+    config = module.load_config(REPO_ROOT / "release-config.json")
+    main_version = config["mainRelease"]["version"]
+    assert module.VERSION_PATTERN.fullmatch(main_version)
+    # ApplicationBuild maps a stable version to the main channel and only a
+    # dev_<sha7> version to the dev channel.
+    assert not main_version.startswith("dev_")
+
+    workflow = (REPO_ROOT / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml").read_text(
+        encoding="utf-8"
+    )
+    product = workflow.split("\n  product_candidate_build:\n", 1)[1].split(
+        "\n  full-installed-lifecycle:\n", 1
+    )[0]
+    stamp = product.split(
+        "      - name: Stamp the product with the published stable version\n", 1
+    )[1].split("      - name: Compile the Gaslux WPF installer at the candidate SHA\n", 1)[0]
+    assert "release-config.json" in stamp
+    assert "mainRelease.version" in stamp
+    assert main_version not in stamp
+    for assembly in ("Properties\\AssemblyInfo.cs", "Standalone\\AssemblyInfo.cs"):
+        assert assembly in stamp
+    # The manifest keeps the real candidate identity, not the release commit.
+    assert "candidate_sha = $env:CANDIDATE_SHA" in product
+
+    lifecycle = workflow.split("\n  full-installed-lifecycle:\n", 1)[1]
+    assert "expected_channel=main" in lifecycle
+    assert "releases.json" in lifecycle
+    assert "gaslux/${expected_channel}/v2/releases.json" in lifecycle
+    assert 'test "$verified_channel" = "$expected_channel"' in lifecycle
+    assert 'test "$verified_version" = "$stable_version"' in lifecycle
+
+
 def test_versioned_support_artifacts_match_the_shared_catalog() -> None:
     module = load_script("prepare_support_artifacts", "prepare-support-artifacts.py")
     catalog_path = REPO_ROOT / "Scripts/config/Libertix.Artifacts.json"
@@ -394,6 +435,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=head,
+        expected_source_commit=head,
         product_report={
             "installer_mini_iso_sha256": mini_sha,
             "installer_mini_iso_source_commit": head,
@@ -537,6 +579,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=head,
+        expected_source_commit=head,
         product_report=verified_report,
     )
     assert e2e_transport["installer_mini_iso_sha256"] == mini_sha
@@ -780,3 +823,226 @@ def test_publish_release_pages_writes_v2_without_touching_legacy(tmp_path: Path)
     subprocess.run(command, cwd=repo, env=env, check=True)
     second_sha = subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/gh-pages"], text=True).strip()
     assert second_sha == first_sha
+
+
+def test_invalid_download_url_rejected_by_config_validator(tmp_path: Path) -> None:
+    """Regression: invalid download URLs must be rejected by the config validator.
+
+    Reproduces the corrupted-catalogue blocker: the published dev catalogue
+    contained GASLOX instead of GASLUX in the Windows download URL, an
+    incorrect archive filename, and corrupted Zorin metadata (zormin, rorin).
+    The validator must reject non-HTTPS, malformed, or brand-mismatched URLs.
+    """
+    module = load_script("generate_release_metadata", "generate-release-metadata.py")
+    config = json.loads((REPO_ROOT / "release-config.json").read_text(encoding="utf-8"))
+
+    # Non-HTTPS imageUrl must be rejected
+    bad_config = json.loads(json.dumps(config))
+    bad_config["distributions"][0]["imageUrl"] = "http://example.com/img.png"
+    bad_path = tmp_path / "bad-http.json"
+    bad_path.write_text(json.dumps(bad_config), encoding="utf-8")
+    with pytest.raises(ValueError, match="imageUrl must use HTTPS"):
+        module.load_config(bad_path)
+
+    # Non-HTTPS isoInstaller must be rejected
+    bad_config2 = json.loads(json.dumps(config))
+    bad_config2["distributions"][0]["isoInstaller"] = "http://example.com/iso.iso"
+    bad_path2 = tmp_path / "bad-iso-http.json"
+    bad_path2.write_text(json.dumps(bad_config2), encoding="utf-8")
+    with pytest.raises(ValueError, match="isoInstaller must use HTTPS"):
+        module.load_config(bad_path2)
+
+    # Invalid osReleaseId (zormin) must be rejected by IDENTIFIER_PATTERN
+    bad_config3 = json.loads(json.dumps(config))
+    bad_config3["distributions"][1]["osReleaseId"] = "zormin!"
+    bad_path3 = tmp_path / "bad-osrelease.json"
+    bad_path3.write_text(json.dumps(bad_config3), encoding="utf-8")
+    with pytest.raises(ValueError, match="osReleaseId is invalid"):
+        module.load_config(bad_path3)
+
+    # Invalid grubIcon (rorin) must be rejected
+    bad_config4 = json.loads(json.dumps(config))
+    bad_config4["distributions"][1]["grubIcon"] = "rorin!"
+    bad_path4 = tmp_path / "bad-grubicon.json"
+    bad_path4.write_text(json.dumps(bad_config4), encoding="utf-8")
+    with pytest.raises(ValueError, match="grubIcon is invalid"):
+        module.load_config(bad_path4)
+
+    # Invalid isoInstallerFileName (zormin.iso with bad chars) must be rejected
+    bad_config5 = json.loads(json.dumps(config))
+    bad_config5["distributions"][1]["isoInstallerFileName"] = "zormin!.iso"
+    bad_path5 = tmp_path / "bad-isofilename.json"
+    bad_path5.write_text(json.dumps(bad_config5), encoding="utf-8")
+    with pytest.raises(ValueError, match="isoInstallerFileName is invalid"):
+        module.load_config(bad_path5)
+
+
+def test_stale_mini_iso_source_commit_fails_provenance(tmp_path: Path) -> None:
+    """Regression: published mini-ISO built at a stale commit must fail provenance.
+
+    Reproduces the product_provenance_failed blocker: the dev catalog on
+    GitHub Pages pointed to a mini-ISO whose embedded libertix-source-commit
+    (983382f7...) did not match the authorized source commit (8a4ee7cb...).
+    """
+    import sys
+
+    runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
+    spec = importlib.util.spec_from_file_location("lifecycle_runner_stale", runner_path)
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+
+    authorized = "8" * 40  # 8a4ee7cb... (current main)
+    stale_embedded = "9" * 40  # 983382f7... (old published mini-ISO)
+    mint_sha = "a" * 64
+    mini_sha = "b" * 64
+
+    # Use a temp file for the serial log
+    import tempfile, os
+    fd, serial_path = tempfile.mkstemp()
+    os.close(fd)
+    with open(serial_path, "w") as f:
+        f.write(
+            f"LIBERTIX stage=140-install-bootloader build=20261230-000000-983382f "
+            f"source_commit={stale_embedded}\n"
+        )
+
+    result = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "serial_log": serial_path}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=authorized,
+        expected_source_commit=authorized,
+        product_report={
+            "installer_mini_iso_sha256": mini_sha,
+            "installer_mini_iso_source_commit": stale_embedded,
+            "windows_install_log_sha256": "1" * 64,
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            },
+        },
+    )
+
+    os.unlink(serial_path)
+
+    assert result["embedded_source_commit"] == stale_embedded
+    assert result["authorized_source_commit"] == authorized
+    assert result["full_commit_match"] is False
+    assert result["matches_authorized_commit"] is False
+    assert result["verified"] is False
+
+
+def test_harness_revision_newer_than_published_release_uses_signed_commit(tmp_path: Path) -> None:
+    """Regression: when harness HEAD is newer than the published release commit,
+    authorized_source_commit must be resolved from signed release metadata, not
+    from the harness (base) SHA.  This is the core fix from PR #809.
+    """
+    import sys
+
+    runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
+    spec = importlib.util.spec_from_file_location("lifecycle_runner_newer", runner_path)
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+
+    published_commit = "7" * 40  # published release commit
+    harness_sha = "c" * 40  # newer harness HEAD
+    mint_sha = "a" * 64
+    mini_sha = "b" * 64
+
+    import tempfile, os
+    fd, serial_path = tempfile.mkstemp()
+    os.close(fd)
+    with open(serial_path, "w") as f:
+        f.write(
+            f"LIBERTIX stage=140-install-bootloader build=20261231-000000-{published_commit[:7]} "
+            f"source_commit={published_commit}\n"
+        )
+
+    result = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "serial_log": serial_path}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=harness_sha,
+        expected_source_commit=published_commit,
+        product_report={
+            "installer_mini_iso_sha256": mini_sha,
+            "installer_mini_iso_source_commit": published_commit,
+            "windows_install_log_sha256": "1" * 64,
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            },
+        },
+    )
+
+    os.unlink(serial_path)
+
+    assert result["authorized_source_commit"] == published_commit
+    assert result["base_sha"] == harness_sha
+    assert result["embedded_source_commit"] == published_commit
+    assert result["full_commit_match"] is True
+    assert result["matches_authorized_commit"] is True
+    assert result["verified"] is True
+
+
+def test_subsequent_release_with_different_commit_verifies(tmp_path: Path) -> None:
+    """Regression: a subsequent release published with a different commit must
+    be handled correctly — authorized_source_commit follows the new commit.
+    """
+    import sys
+
+    runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
+    spec = importlib.util.spec_from_file_location("lifecycle_runner_subsequent", runner_path)
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+
+    new_commit = "d" * 40  # subsequent release commit (different from previous)
+    harness_sha = "c" * 40
+    mint_sha = "a" * 64
+    mini_sha = "b" * 64
+
+    import tempfile, os
+    fd, serial_path = tempfile.mkstemp()
+    os.close(fd)
+    with open(serial_path, "w") as f:
+        f.write(
+            f"LIBERTIX stage=140-install-bootloader build=20270101-000000-{new_commit[:7]} "
+            f"source_commit={new_commit}\n"
+        )
+
+    result = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "serial_log": serial_path}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=harness_sha,
+        expected_source_commit=new_commit,
+        product_report={
+            "installer_mini_iso_sha256": mini_sha,
+            "installer_mini_iso_source_commit": new_commit,
+            "windows_install_log_sha256": "1" * 64,
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            },
+        },
+    )
+
+    os.unlink(serial_path)
+
+    assert result["authorized_source_commit"] == new_commit
+    assert result["embedded_source_commit"] == new_commit
+    assert result["full_commit_match"] is True
+    assert result["matches_authorized_commit"] is True
+    assert result["verified"] is True
